@@ -1,0 +1,61 @@
+PyLive - Minecraft Fabric Mod
+Copyright (C) 2026 Pyrooblastt
+Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
+See the LICENSE file in the root directory for the full license text.
+
+========================================================================
+ADAPTED THIRD-PARTY CODE
+========================================================================
+
+1. DangoMusic
+   Author: Sorihiko
+   Repository: https://github.com/Sorihiko/DangoMusic
+   License: GNU General Public License v3.0 (GPL-3.0)
+   Usage: Liquid-glass backdrop renderer and shaders (GlassBackdropRenderer.java,
+   glass.frag, glass_blur.frag, glass_blur.vert), as well as synchronized lyrics
+   data structures, binary-search lookup, and visual lyric rendering concepts
+   (LyricsManager.java, WorldLyricsRenderer.java, PyLiveHudOverlay.java).
+   Modified and adapted for PyLive multi-version Fabric (1.21.11 / 26.2 / 26.3).
+
+========================================================================
+BUNDLED THIRD-PARTY LIBRARIES (JAR-IN-JAR)
+========================================================================
+
+2. NewPipeExtractor (v0.27.1) & transitive dependencies (Mozilla Rhino, jsoup, nanojson)
+   Author: TeamNewPipe
+   Repository: https://github.com/TeamNewPipe/NewPipeExtractor
+   License: GNU General Public License v3.0 or later (GPL-3.0-or-later)
+   Transitive licenses: Mozilla Rhino (MPL-2.0), jsoup (MIT), nanojson (Apache-2.0).
+
+3. JLayer (1.0.1)
+   Author: JavaZOOM
+   Homepage: http://www.javazoom.net/javalayer/javalayer.html
+   License: GNU Lesser General Public License v2.1 (LGPL-2.1)
+
+4. Concentus (1.0.2)
+   Author: Logan Stromberg / Jared Dobson (Java port of libopus)
+   Repository: https://github.com/lostromb/concentus
+   License: BSD 3-Clause License
+
+5. TikTokLiveJava (1.13.1) & bundled components
+   - TikTokLiveJava & DepenDance by jwdeveloper (https://github.com/jwdeveloper/TikTokLiveJava) - MIT License
+   - Java-WebSocket (https://github.com/TooTallNate/Java-WebSocket) - MIT License
+   - Protocol Buffers Java runtime (com.google.protobuf) - BSD 3-Clause License
+
+========================================================================
+BUNDLED THIRD-PARTY FONTS
+========================================================================
+
+6. Inter (Copyright (c) 2016 The Inter Project Authors, https://github.com/rsms/inter)
+   License: SIL Open Font License 1.1 (see assets/pylive/font/Inter-LICENSE.txt)
+
+7. Barlow Condensed, Oswald, Poppins, Roboto Condensed (Google Fonts)
+   License: SIL Open Font License 1.1 (https://openfontlicense.org/)
+
+========================================================================
+TRADEMARK DISCLAIMER
+========================================================================
+
+PyLive is an independent open-source project and is not affiliated with,
+endorsed by, or sponsored by Mojang AB, Microsoft, TikTok/ByteDance,
+YouTube/Google, or any third-party streaming/donation platform.

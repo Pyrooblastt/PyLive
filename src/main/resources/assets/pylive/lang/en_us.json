@@ -1,0 +1,11 @@
+{
+  "category.pylive": "PyLive",
+  "key.category.pylive.key_category": "PyLive",
+  "key.pylive.open_dashboard": "Open PyLive Dashboard",
+  "key.pylive.dynamic_island": "Show Dynamic Island (Live Stats)",
+  "key.pylive.toggle_overlay": "Toggle Live Overlays",
+  "key.pylive.skip_song": "Skip Current Music",
+  "key.pylive.edit_layout": "Edit HUD Overlay Layout",
+  "key.pylive.panic_pause": "Panic Pause Command Triggers",
+  "key.pylive.voice_duck": "Voice Ducking (Hold)"
+}

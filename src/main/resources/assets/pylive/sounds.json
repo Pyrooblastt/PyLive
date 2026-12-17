@@ -1,0 +1,228 @@
+{
+  "ui.click": {
+    "sounds": [
+      {
+        "name": "pylive:ui_velvet_drop",
+        "volume": 0.9,
+        "pitch": 1.0
+      }
+    ]
+  },
+  "ui.click.default": {
+    "sounds": [
+      {
+        "name": "pylive:ui_click",
+        "volume": 0.9,
+        "pitch": 1.0
+      }
+    ]
+  },
+  "ui.click.1": {
+    "sounds": [
+      {
+        "name": "pylive:ui_click_1",
+        "volume": 0.85,
+        "pitch": 1.05
+      }
+    ]
+  },
+  "ui.click.2": {
+    "sounds": [
+      {
+        "name": "pylive:ui_click_2",
+        "volume": 0.9,
+        "pitch": 1.0
+      }
+    ]
+  },
+  "ui.click.3": {
+    "sounds": [
+      {
+        "name": "pylive:ui_click_3",
+        "volume": 0.9,
+        "pitch": 1.0
+      }
+    ]
+  },
+  "ui.toggle": {
+    "sounds": [
+      {
+        "name": "pylive:ui_bubble_pop",
+        "volume": 0.9,
+        "pitch": 1.0
+      }
+    ]
+  },
+  "ui.error": {
+    "sounds": [
+      "pylive:ui_error"
+    ]
+  },
+  "event.chat": {
+    "sounds": [
+      "pylive:event_chat"
+    ]
+  },
+  "event.follow": {
+    "sounds": [
+      "pylive:event_follow"
+    ]
+  },
+  "event.join": {
+    "sounds": [
+      "pylive:event_join"
+    ]
+  },
+  "event.share": {
+    "sounds": [
+      "pylive:event_share"
+    ]
+  },
+  "event.gift": {
+    "sounds": [
+      "pylive:event_gift"
+    ]
+  },
+  "event.gift_combo": {
+    "sounds": [
+      "pylive:event_gift_combo"
+    ]
+  },
+  "event.milestone": {
+    "sounds": [
+      "pylive:event_milestone"
+    ]
+  },
+  "music.request": {
+    "sounds": [
+      "pylive:music_request"
+    ]
+  },
+  "music.skip": {
+    "sounds": [
+      "pylive:music_skip"
+    ]
+  },
+  "notif.crystal_ding": {
+    "sounds": [
+      "pylive:notif_crystal_ding"
+    ]
+  },
+  "notif.popcorn": {
+    "sounds": [
+      "pylive:notif_popcorn"
+    ]
+  },
+  "notif.chime": {
+    "sounds": [
+      "pylive:notif_chime"
+    ]
+  },
+  "notif.retro_bloop": {
+    "sounds": [
+      "pylive:notif_retro_bloop"
+    ]
+  },
+  "notif.soft_pulse": {
+    "sounds": [
+      "pylive:notif_soft_pulse"
+    ]
+  },
+  "notif.spark_pop": {
+    "sounds": [
+      "pylive:notif_spark_pop"
+    ]
+  },
+  "notif.breeze_chime": {
+    "sounds": [
+      "pylive:notif_breeze_chime"
+    ]
+  },
+  "notif.boing_plink": {
+    "sounds": [
+      "pylive:notif_boing_plink"
+    ]
+  },
+  "notif.glass_drop": {
+    "sounds": [
+      "pylive:notif_glass_drop"
+    ]
+  },
+  "notif.coin_spark": {
+    "sounds": [
+      "pylive:notif_coin_spark"
+    ]
+  },
+  "ui.open": {
+    "sounds": [
+      {
+        "name": "pylive:ui_velvet_drop",
+        "volume": 0.9,
+        "pitch": 1.04
+      }
+    ]
+  },
+  "ui.close": {
+    "sounds": [
+      {
+        "name": "pylive:ui_bubble_pop",
+        "volume": 0.9,
+        "pitch": 0.96
+      }
+    ]
+  },
+  "notif.velvet_drop": {
+    "sounds": [
+      {
+        "name": "pylive:ui_velvet_drop",
+        "volume": 0.95,
+        "pitch": 1.0
+      }
+    ]
+  },
+  "notif.bubble_pop": {
+    "sounds": [
+      {
+        "name": "pylive:ui_bubble_pop",
+        "volume": 0.95,
+        "pitch": 1.0
+      }
+    ]
+  },
+  "notif.ping_warm_fifth": {
+    "sounds": [
+      {
+        "name": "pylive:notif_ping_warm_fifth",
+        "volume": 0.95,
+        "pitch": 1.0
+      }
+    ]
+  },
+  "notif.velvet_snappy": {
+    "sounds": [
+      {
+        "name": "pylive:notif_velvet_snappy",
+        "volume": 0.95,
+        "pitch": 1.0
+      }
+    ]
+  },
+  "notif.velvet_mirror": {
+    "sounds": [
+      {
+        "name": "pylive:notif_velvet_mirror",
+        "volume": 0.95,
+        "pitch": 1.0
+      }
+    ]
+  },
+  "notif.bubble_close": {
+    "sounds": [
+      {
+        "name": "pylive:notif_bubble_close",
+        "volume": 0.95,
+        "pitch": 1.0
+      }
+    ]
+  }
+}

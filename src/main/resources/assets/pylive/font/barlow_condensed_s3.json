@@ -1,0 +1,27 @@
+{
+  "providers": [
+    {
+      "type": "reference",
+      "id": "pylive:emoji"
+    },
+    {
+      "type": "reference",
+      "id": "pylive:icons"
+    },
+    {
+      "type": "ttf",
+      "file": "pylive:barlow_condensed_medium.ttf",
+      "shift": [
+        0.0,
+        1.0
+      ],
+      "size": 9.2,
+      "oversample": 4.0,
+      "skip": "\u00a7"
+    },
+    {
+      "type": "reference",
+      "id": "minecraft:default"
+    }
+  ]
+}

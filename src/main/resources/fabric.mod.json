@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "id": "pylive",
+  "version": "${version}",
+  "name": "PyLive",
+  "description": "Connect TikTok & YouTube livestreams directly to Minecraft with 2D liquid-glass overlays, combo gifts, synced lyrics, yt-dlp/Pure-Java music requests, and interactive command triggers.",
+  "authors": [
+    "Pyrooblastt"
+  ],
+  "contact": {
+    "homepage": "https://www.youtube.com/@Pyrooblastt",
+    "sources": "https://github.com/Pyrooblastt/PyLive",
+    "issues": "https://github.com/Pyrooblastt/PyLive/issues"
+  },
+  "license": "GPL-3.0-or-later",
+  "icon": "assets/pylive/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.pyroblast.pylive.PyLiveClient"
+    ],
+    "modmenu": [
+      "com.pyroblast.pylive.compat.PyLiveModMenu"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=${fabric_loader_version}",
+    "fabric-api": "*",
+    "minecraft": "${minecraft_version}",
+    "java": ">=${java_version}"
+  },
+  "mixins": [
+    "pylive.mixins.json"
+  ]
+}
