@@ -16,20 +16,26 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Lazy-loading TikTok gift PNG icon resolver backed by bundled 48x48 RGBA PNGs
- * (/assets/pylive/textures/gifts/*.png) + index (/assets/pylive/gift_icons.json).
- * 100% Pure Java + OpenGL — works identically on PC and Android (Zalith/Pojav) with zero ffmpeg.
+ * Lazy-loading TikTok gift PNG icon resolver backed by a single packed binary blob
+ * (/pylive_gifts.bin + /pylive_gifts.idx) + name index (/assets/pylive/gift_icons.json).
+ * Eliminates 1,679 loose JAR entries for faster Fabric Loader boot while remaining 100% Pure Java.
  */
 public final class GiftIconManager {
+    private static final String PACK_RESOURCE = "/pylive_gifts.bin";
+    private static final String PACK_INDEX_RESOURCE = "/pylive_gifts.idx";
+
+    private record PackSlice(long offset, int length) {}
+
     private static volatile Map<String, String> index = null;
+    private static volatile Map<String, PackSlice> packIndex = null;
 
     private GiftIconManager() {}
 
@@ -55,6 +61,47 @@ public final class GiftIconManager {
         }
     }
 
+    private static Map<String, PackSlice> ensurePackIndex() {
+        Map<String, PackSlice> pIdx = packIndex;
+        if (pIdx != null) return pIdx;
+        synchronized (GiftIconManager.class) {
+            pIdx = packIndex;
+            if (pIdx != null) return pIdx;
+            Map<String, PackSlice> loaded = new ConcurrentHashMap<>();
+            try (InputStream is = GiftIconManager.class.getResourceAsStream(PACK_INDEX_RESOURCE)) {
+                if (is != null) {
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = br.readLine()) != null) {
+                            int eq = line.indexOf('=');
+                            int colon = line.indexOf(':', eq + 1);
+                            if (eq > 0 && colon > eq + 1) {
+                                String fname = line.substring(0, eq);
+                                long off = Long.parseLong(line.substring(eq + 1, colon));
+                                int len = Integer.parseInt(line.substring(colon + 1));
+                                loaded.put(fname, new PackSlice(off, len));
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+            packIndex = loaded;
+            return loaded;
+        }
+    }
+
+    private static byte[] readSliceBytes(PackSlice slice) {
+        if (slice == null || slice.length <= 0) return null;
+        try (InputStream is = GiftIconManager.class.getResourceAsStream(PACK_RESOURCE)) {
+            if (is == null) return null;
+            is.skipNBytes(slice.offset);
+            byte[] buf = is.readNBytes(slice.length);
+            return buf.length == slice.length ? buf : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     public static String normalizeKey(String raw) {
         if (raw == null || raw.isBlank()) return "";
         StringBuilder sb = new StringBuilder(raw.length());
@@ -67,8 +114,7 @@ public final class GiftIconManager {
         return sb.toString();
     }
 
-    /** Resolves a TikTok gift name to its bundled classpath PNG path, or null if not found. */
-    public static String resolveResourcePath(String giftName) {
+    private static String resolveFileName(String giftName) {
         if (giftName == null || giftName.isBlank()) return null;
         Map<String, String> idx = ensureIndex();
         if (idx.isEmpty()) return null;
@@ -89,13 +135,28 @@ public final class GiftIconManager {
                 }
             }
         }
+        return file;
+    }
+
+    /** Resolves a TikTok gift name to its bundled identifier path, or null if not found. */
+    public static String resolveResourcePath(String giftName) {
+        String file = resolveFileName(giftName);
         return file != null ? ("/pylive_gifts/" + file) : null;
     }
 
     /** Queues the gift PNG icon for rendering via DynamicGlImageRenderer. Returns true if an icon exists. */
     public static boolean queueGiftIcon(String giftName, int guiX, int guiY, int size, float alpha) {
-        String resPath = resolveResourcePath(giftName);
-        if (resPath == null) return false;
-        return DynamicGlImageRenderer.queueClasspathPng(resPath, guiX, guiY, size, size, Math.max(2, size / 6), alpha, false);
+        String file = resolveFileName(giftName);
+        if (file == null) return false;
+        int radius = Math.max(2, size / 6);
+        PackSlice slice = ensurePackIndex().get(file);
+        if (slice != null) {
+            return DynamicGlImageRenderer.queuePackPng(
+                "gift:" + file,
+                () -> readSliceBytes(slice),
+                guiX, guiY, size, size, radius, alpha, false
+            );
+        }
+        return DynamicGlImageRenderer.queueClasspathPng("/pylive_gifts/" + file, guiX, guiY, size, size, radius, alpha, false);
     }
 }

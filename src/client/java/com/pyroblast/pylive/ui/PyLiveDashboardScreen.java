@@ -49,7 +49,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * PyLive Pre-Release 1.0.0 Liquid-Glass Dashboard:
+ * PyLive Pre-Release 1.0.1 Liquid-Glass Dashboard:
  * - 4-Category far-left pill (Live Menu, Overlay, Music, Credits)
  * - Separated Theme & Overlay pages, Multi-WebSocket Overlays, per-overlay animations
  * - RowLayout helper + content scroll to prevent overlap on small screens / Android Zalith / Scale 4
@@ -246,6 +246,15 @@ public final class PyLiveDashboardScreen extends Screen {
     private int ebGiftDdX, ebGiftDdY, ebGiftDdW, ebGiftDdRowH = 22, ebGiftDdMaxRows = 5;
     private List<GiftCatalog.GiftEntry> ebGiftDdItems = List.of();
     private boolean giftDropdownOpen = false;
+    private boolean pyroEventDropdownOpen = false;
+    private int pyroEventDropdownScroll = 0;
+    private int pyroGridX = 0, pyroGridY = 0, pyroGridW = 0, pyroGridBot = 0, pyroGridCols = 5, pyroGridGap = 7, pyroGridCardW = 56, pyroGridCardH = 74;
+    private int mtGiftDdX, mtGiftDdY, mtGiftDdW, mtGiftDdRowH = 22, mtGiftDdMaxRows = 5;
+    private List<GiftCatalog.GiftEntry> mtGiftDdItems = List.of();
+    private int musicGiftDropdownMode = 0; // 0 = closed, 1 = Fast-Track Gift, 2 = Direct Play Gift
+    private int musicFastTrackDropdownScroll = 0;
+    private String draftMusicFastTrackSearch = "";
+    private boolean musicScrollClampPass = false;
     private String draftRuleTitle = "";
     private String draftRuleTrigger = "FOLLOW";
     private String draftRuleGiftId = "5655";
@@ -290,7 +299,7 @@ public final class PyLiveDashboardScreen extends Screen {
     // Active text widgets
     private EditBox tiktokField, youtubeField, signApiKeyField, sessionIdField, targetIdcField, colorHexField;
     private EditBox musicSearchField;
-    private EditBox ruleTitleField, ruleCommandField, rulePopupField, ruleThresholdField, ruleGiftIdField, ruleGiftNameField, giftSearchField;
+    private EditBox ruleTitleField, ruleCommandField, rulePopupField, ruleThresholdField, ruleGiftIdField, ruleGiftNameField, giftSearchField, musicFastTrackSearchField;
     private EditBox wsNameField, wsUrlField, browserNameField, browserUrlField, blacklistSongField, blacklistWordField, playlistNameField;
     private String draftBrowserName = "SociaBuzz Alert", draftBrowserUrl = "";
     private final List<EditBox> walkingTextLineFields = new ArrayList<>();
@@ -497,6 +506,7 @@ public final class PyLiveDashboardScreen extends Screen {
         if (ruleGiftIdField != null) draftRuleGiftId = ruleGiftIdField.getValue();
         if (ruleGiftNameField != null) draftRuleGiftName = ruleGiftNameField.getValue();
         if (giftSearchField != null) draftGiftSearch = giftSearchField.getValue();
+        if (musicFastTrackSearchField != null) draftMusicFastTrackSearch = musicFastTrackSearchField.getValue();
         if (ruleTitleField != null) draftRuleTitle = ruleTitleField.getValue();
         if (wsNameField != null) draftWsName = wsNameField.getValue();
         if (wsUrlField != null) draftWsUrl = wsUrlField.getValue();
@@ -527,6 +537,7 @@ public final class PyLiveDashboardScreen extends Screen {
         editingRuleIndex = -1;
         editingWsIndex = -1;
         giftDropdownOpen = false;
+        pyroEventDropdownOpen = false;
         pageScroll = 0;
         sidebarScroll = 0;
         draftStudioSearch = "";
@@ -552,6 +563,7 @@ public final class PyLiveDashboardScreen extends Screen {
         editingRuleIndex = -1;
         editingWsIndex = -1;
         giftDropdownOpen = false;
+        pyroEventDropdownOpen = false;
         pageScroll = 0;
         PyLiveConfig cfg = PyLiveConfig.get();
         cfg.lastDashboardPage = p.name();
@@ -585,7 +597,7 @@ public final class PyLiveDashboardScreen extends Screen {
         studioSearchField = null;
         tiktokField = youtubeField = signApiKeyField = sessionIdField = targetIdcField = colorHexField = null;
         musicSearchField = null;
-        ruleTitleField = ruleCommandField = rulePopupField = ruleThresholdField = ruleGiftIdField = ruleGiftNameField = giftSearchField = null;
+        ruleTitleField = ruleCommandField = rulePopupField = ruleThresholdField = ruleGiftIdField = ruleGiftNameField = giftSearchField = musicFastTrackSearchField = null;
         wsNameField = wsUrlField = browserNameField = browserUrlField = blacklistSongField = blacklistWordField = playlistNameField = null;
         walkingTextLineFields.clear();
         walkingTextLineIndices.clear();
@@ -3154,6 +3166,7 @@ public final class PyLiveDashboardScreen extends Screen {
         PyLiveConfig.CommandRule r = PyLiveConfig.get().commandRules.get(idx);
         editingRuleIndex = idx;
         giftDropdownOpen = false;
+        pyroEventDropdownOpen = false;
         draftRuleTitle = r.title;
         draftRuleTrigger = r.triggerType;
         draftRuleGiftId = r.giftId;
@@ -3174,26 +3187,35 @@ public final class PyLiveDashboardScreen extends Screen {
         int y = wy + 44;
         int half = (cw - 6) / 2;
 
-        int trigW = Math.max(100, cw - 178);
         int spamW = 84;
         int onceW = 84;
+        int trigW = draftRuleOncePerUser
+            ? Math.max(100, cw - onceW - 5)
+            : Math.max(100, cw - spamW - onceW - 10);
         actions.add(new GlassAction("re:trig", cx, y, trigW, 20, "Trigger: " + triggerLabel(draftRuleTrigger), false, true, false, false, false, () -> {
             PyLiveSoundManager.play(PyLiveSoundManager.UI_TOGGLE);
             syncDrafts();
             draftRuleTrigger = nextTriggerType(draftRuleTrigger);
             giftDropdownOpen = false;
+            pyroEventDropdownOpen = false;
             init();
         }));
-        actions.add(new GlassAction("re:spam", cx + trigW + 5, y, spamW, 20, "Spam: " + (draftRuleAllowSpam ? "ON" : "OFF"), false, draftRuleAllowSpam, false, false, false, () -> {
-            PyLiveSoundManager.play(PyLiveSoundManager.UI_TOGGLE);
-            syncDrafts();
-            draftRuleAllowSpam = !draftRuleAllowSpam;
-            init();
-        }));
-        actions.add(new GlassAction("re:once", cx + trigW + spamW + 10, y, onceW, 20, "1x/User: " + (draftRuleOncePerUser ? "ON" : "OFF"), draftRuleOncePerUser, false, false, false, false, () -> {
+        if (!draftRuleOncePerUser) {
+            actions.add(new GlassAction("re:spam", cx + trigW + 5, y, spamW, 20, "Spam: " + (draftRuleAllowSpam ? "ON" : "OFF"), false, draftRuleAllowSpam, false, false, false, () -> {
+                PyLiveSoundManager.play(PyLiveSoundManager.UI_TOGGLE);
+                syncDrafts();
+                draftRuleAllowSpam = !draftRuleAllowSpam;
+                init();
+            }));
+        }
+        int onceX = draftRuleOncePerUser ? (cx + trigW + 5) : (cx + trigW + spamW + 10);
+        actions.add(new GlassAction("re:once", onceX, y, onceW, 20, "1x/User: " + (draftRuleOncePerUser ? "ON" : "OFF"), draftRuleOncePerUser, false, false, false, false, () -> {
             PyLiveSoundManager.play(PyLiveSoundManager.UI_TOGGLE);
             syncDrafts();
             draftRuleOncePerUser = !draftRuleOncePerUser;
+            if (draftRuleOncePerUser) {
+                draftRuleAllowSpam = false;
+            }
             init();
         }));
 
@@ -3209,10 +3231,12 @@ public final class PyLiveDashboardScreen extends Screen {
                     PyLiveSoundManager.play(PyLiveSoundManager.UI_CLICK);
                     syncDrafts();
                     giftDropdownOpen = !giftDropdownOpen;
+                    if (giftDropdownOpen) pyroEventDropdownOpen = false;
                     init();
                 }));
             if (giftDropdownOpen) {
                 giftSearchField = createInput(cx, nextY + 23, cw, 18, draftGiftSearch, 40);
+                giftSearchField.setHint(Component.literal(PyLiveI18n.tr("Tulis nama gift...")));
                 giftSearchField.setResponder(v -> {
                     draftGiftSearch = v;
                     giftDropdownScroll = 0;
@@ -3236,6 +3260,7 @@ public final class PyLiveDashboardScreen extends Screen {
                             draftRuleGiftId = ge.id();
                             draftRuleGiftName = ge.name();
                             giftDropdownOpen = false;
+            pyroEventDropdownOpen = false;
                             init();
                         }
                     }));
@@ -3270,6 +3295,7 @@ public final class PyLiveDashboardScreen extends Screen {
             "Mode: " + modeLabel, false, isPyroEvent || isPyroRandom, false, false, false, () -> {
                 PyLiveSoundManager.play(PyLiveSoundManager.UI_TOGGLE);
                 syncDrafts();
+                pyroEventDropdownOpen = false;
                 if ("COMMAND".equalsIgnoreCase(draftRuleActionMode)) {
                     draftRuleActionMode = "PYROEVENT";
                 } else if ("PYROEVENT".equalsIgnoreCase(draftRuleActionMode)) {
@@ -3284,13 +3310,46 @@ public final class PyLiveDashboardScreen extends Screen {
             nextY += 36;
         } else if (isPyroEvent) {
             actions.add(new GlassAction("re:pyroev", cx + half + 6, nextY, half, 19,
-                "Event: " + pyroEventLabel(draftRulePyroEvent), false, true, false, false, false, () -> {
+                (pyroEventDropdownOpen ? "▲ " : "▼ ") + "Event: " + pyroEventLabel(draftRulePyroEvent),
+                false, true, false, false, false, () -> {
                     PyLiveSoundManager.play(PyLiveSoundManager.UI_CLICK);
                     syncDrafts();
-                    draftRulePyroEvent = nextPyroEvent(draftRulePyroEvent);
+                    pyroEventDropdownOpen = !pyroEventDropdownOpen;
+                    if (pyroEventDropdownOpen) giftDropdownOpen = false;
                     init();
                 }));
-            pageLabels.add(new PageLabel(cx, nextY + 22, "Khusus Singleplayer • Mob bernama gifter, Meteor/Laser muncul Title", 0xFFFBBF24, false));
+            if (pyroEventDropdownOpen) {
+                pyroGridX = cx;
+                pyroGridY = nextY + 24;
+                pyroGridW = cw;
+                pyroGridBot = wy + wh - 32;
+                pyroGridCols = cw >= 310 ? 5 : 4;
+                pyroGridGap = 7;
+                pyroGridCardW = Math.max(46, (cw - pyroGridGap * (pyroGridCols - 1)) / pyroGridCols);
+                pyroGridCardH = pyroGridCardW + 16;
+                int totalItems = PYRO_EVENT_KEYS.length;
+                int totalRows = (totalItems + pyroGridCols - 1) / pyroGridCols;
+                int visRows = Math.max(1, (pyroGridBot - pyroGridY + pyroGridGap) / (pyroGridCardH + pyroGridGap));
+                pyroEventDropdownScroll = Math.clamp(pyroEventDropdownScroll, 0, Math.max(0, totalRows - visRows));
+                for (int i = pyroEventDropdownScroll * pyroGridCols; i < totalItems; i++) {
+                    final String evKey = PYRO_EVENT_KEYS[i];
+                    int col = i % pyroGridCols;
+                    int row = (i / pyroGridCols) - pyroEventDropdownScroll;
+                    int hx = pyroGridX + col * (pyroGridCardW + pyroGridGap);
+                    int hy = pyroGridY + row * (pyroGridCardH + pyroGridGap);
+                    if (hy + pyroGridCardH > pyroGridBot) break;
+                    boolean selected = evKey.equalsIgnoreCase(draftRulePyroEvent);
+                    actions.add(new GlassAction("re:pyrocard:" + i, hx, hy, pyroGridCardW, pyroGridCardH, "",
+                        false, selected, false, false, false, () -> {
+                            PyLiveSoundManager.play(PyLiveSoundManager.UI_CLICK);
+                            draftRulePyroEvent = evKey;
+                            pyroEventDropdownOpen = false;
+                            init();
+                        }));
+                }
+                return;
+            }
+            pageLabels.add(new PageLabel(cx, nextY + 22, "Khusus Singleplayer • Klik Event untuk pilih dari grid ikon • Totem tanpa rename", 0xFFFBBF24, false));
             nextY += 36;
         } else {
             nextY += 23;
@@ -3311,8 +3370,8 @@ public final class PyLiveDashboardScreen extends Screen {
                 : new PyLiveConfig.CommandRule();
             r.title = draftRuleTitle.isBlank() ? triggerLabel(draftRuleTrigger) : draftRuleTitle.trim();
             r.triggerType = draftRuleTrigger;
-            r.allowSpam = draftRuleAllowSpam;
             r.oncePerUser = draftRuleOncePerUser;
+            r.allowSpam = !draftRuleOncePerUser && draftRuleAllowSpam;
             if ("MIN_GIFT".equals(draftRuleTrigger)) {
                 r.giftId = "ANY";
                 r.giftName = "Minimum Gift";
@@ -3342,6 +3401,7 @@ public final class PyLiveDashboardScreen extends Screen {
             PyLiveSoundManager.play(PyLiveSoundManager.UI_CLICK);
             editingRuleIndex = -1;
             giftDropdownOpen = false;
+            pyroEventDropdownOpen = false;
             init();
         }));
     }
@@ -3775,9 +3835,145 @@ public final class PyLiveDashboardScreen extends Screen {
             );
             lay.hintLabel("Command chat live: !pyreq <judul/link>, !pyskip, !pause, !unpause.");
 
+            lay.gap(4);
+            lay.sectionLabel("Fast-Track Musik (Prioritas Gift)");
+            lay.buttonRow(20, 6,
+                new RowBtn("Fast-Track Gift: " + (cfg.musicFastTrackEnabled ? "ON" : "OFF"),
+                    cfg.musicFastTrackEnabled, false, false, () -> {
+                        PyLiveSoundManager.play(PyLiveSoundManager.UI_TOGGLE);
+                        syncDrafts();
+                        cfg.musicFastTrackEnabled = !cfg.musicFastTrackEnabled;
+                        if (!cfg.musicFastTrackEnabled && musicGiftDropdownMode == 1) {
+                            musicGiftDropdownMode = 0;
+                        }
+                        PyLiveConfig.save();
+                        init();
+                    }),
+                new RowBtn("Direct Play: " + (cfg.musicFastTrackDirectPlay ? "ON" : "OFF"),
+                    false, cfg.musicFastTrackDirectPlay, false, () -> {
+                        PyLiveSoundManager.play(PyLiveSoundManager.UI_TOGGLE);
+                        syncDrafts();
+                        cfg.musicFastTrackDirectPlay = !cfg.musicFastTrackDirectPlay;
+                        if (!cfg.musicFastTrackDirectPlay && musicGiftDropdownMode == 2) {
+                            musicGiftDropdownMode = 0;
+                        }
+                        PyLiveConfig.save();
+                        init();
+                    })
+            );
+
+            String ftGiftName = (cfg.musicFastTrackGiftName == null || cfg.musicFastTrackGiftName.isBlank()) ? "Rose" : cfg.musicFastTrackGiftName;
+            String ftGiftId = (cfg.musicFastTrackGiftId == null || cfg.musicFastTrackGiftId.isBlank()) ? "5655" : cfg.musicFastTrackGiftId;
+            String dpGiftName = (cfg.musicDirectPlayGiftName == null || cfg.musicDirectPlayGiftName.isBlank()) ? "Heart Me" : cfg.musicDirectPlayGiftName;
+            String dpGiftId = (cfg.musicDirectPlayGiftId == null || cfg.musicDirectPlayGiftId.isBlank()) ? "7934" : cfg.musicDirectPlayGiftId;
+
+            String ftBtnLabel = cfg.musicFastTrackEnabled
+                ? ((musicGiftDropdownMode == 1 ? "▲ " : "▼ ") + "Fast-Track: " + ftGiftName + " (" + ftGiftId + ")")
+                : ("▼ Fast-Track: " + ftGiftName + " (OFF)");
+            String dpBtnLabel = cfg.musicFastTrackDirectPlay
+                ? ((musicGiftDropdownMode == 2 ? "▲ " : "▼ ") + "Direct Play: " + dpGiftName + " (" + dpGiftId + ")")
+                : ("▼ Direct Play: " + dpGiftName + " (OFF)");
+
+            lay.buttonRow(20, 6,
+                new RowBtn(ftBtnLabel, false, cfg.musicFastTrackEnabled && musicGiftDropdownMode == 1, false, () -> {
+                    if (!cfg.musicFastTrackEnabled) {
+                        PyLiveSoundManager.play(PyLiveSoundManager.UI_ERROR);
+                        statusBanner = PyLiveI18n.tr("Aktifkan Fast-Track untuk memilih gift");
+                        return;
+                    }
+                    PyLiveSoundManager.play(PyLiveSoundManager.UI_CLICK);
+                    syncDrafts();
+                    musicGiftDropdownMode = (musicGiftDropdownMode == 1) ? 0 : 1;
+                    musicFastTrackDropdownScroll = 0;
+                    if (musicGiftDropdownMode != 0) {
+                        pageScroll = 9999; // auto-clamped cleanly below
+                    }
+                    init();
+                }),
+                new RowBtn(dpBtnLabel, false, cfg.musicFastTrackDirectPlay && musicGiftDropdownMode == 2, false, () -> {
+                    if (!cfg.musicFastTrackDirectPlay) {
+                        PyLiveSoundManager.play(PyLiveSoundManager.UI_ERROR);
+                        statusBanner = PyLiveI18n.tr("Aktifkan Direct Play untuk memilih gift");
+                        return;
+                    }
+                    PyLiveSoundManager.play(PyLiveSoundManager.UI_CLICK);
+                    syncDrafts();
+                    musicGiftDropdownMode = (musicGiftDropdownMode == 2) ? 0 : 2;
+                    musicFastTrackDropdownScroll = 0;
+                    if (musicGiftDropdownMode != 0) {
+                        pageScroll = 9999; // auto-clamped cleanly below
+                    }
+                    init();
+                })
+            );
+
+            boolean ddActive = (musicGiftDropdownMode == 1 && cfg.musicFastTrackEnabled)
+                || (musicGiftDropdownMode == 2 && cfg.musicFastTrackDirectPlay);
+            mtGiftDdX = mtGiftDdY = mtGiftDdW = 0;
+            if (ddActive) {
+                final int activeMode = musicGiftDropdownMode;
+                mtGiftDdItems = GiftCatalog.searchAll(draftMusicFastTrackSearch, 40);
+                mtGiftDdRowH = 22;
+                mtGiftDdMaxRows = 5;
+                musicFastTrackDropdownScroll = Math.clamp(musicFastTrackDropdownScroll, 0, Math.max(0, mtGiftDdItems.size() - mtGiftDdMaxRows));
+
+                lay.addCustom(18, sy -> {
+                    musicFastTrackSearchField = createInput(cx, sy, cw, 18, draftMusicFastTrackSearch, 40, false);
+                    musicFastTrackSearchField.setHint(Component.literal(PyLiveI18n.tr("Tulis nama gift...")));
+                    musicFastTrackSearchField.setResponder(v -> {
+                        draftMusicFastTrackSearch = v;
+                        musicFastTrackDropdownScroll = 0;
+                        mtGiftDdItems = GiftCatalog.searchAll(v, 40);
+                    });
+                });
+
+                int ddStartY = lay.curY;
+                mtGiftDdX = cx;
+                mtGiftDdY = ddStartY;
+                mtGiftDdW = cw;
+                for (int i = 0; i < mtGiftDdMaxRows; i++) {
+                    final int slotIdx = i;
+                    int ry = ddStartY + i * mtGiftDdRowH;
+                    if (lay.visible(ry, mtGiftDdRowH - 2)) {
+                        actions.add(new GlassAction("ms:ftslot:" + i, mtGiftDdX, ry, mtGiftDdW, mtGiftDdRowH - 2, "", false, false, false, false, false, () -> {
+                            int realIdx = musicFastTrackDropdownScroll + slotIdx;
+                            if (realIdx >= 0 && realIdx < mtGiftDdItems.size()) {
+                                GiftCatalog.GiftEntry ge = mtGiftDdItems.get(realIdx);
+                                PyLiveSoundManager.play(PyLiveSoundManager.UI_CLICK);
+                                if (activeMode == 2) {
+                                    cfg.musicDirectPlayGiftId = ge.id();
+                                    cfg.musicDirectPlayGiftName = ge.name();
+                                } else {
+                                    cfg.musicFastTrackGiftId = ge.id();
+                                    cfg.musicFastTrackGiftName = ge.name();
+                                }
+                                PyLiveConfig.save();
+                                musicGiftDropdownMode = 0;
+                                init();
+                            }
+                        }));
+                    }
+                }
+                lay.curY += mtGiftDdMaxRows * mtGiftDdRowH + 4;
+            } else {
+                lay.hintLabel("Gift terpilih -> lagu request masuk langsung ke Next Music (urutan #1).");
+                lay.hintLabel("Gift terpilih -> langsung putar lagu, lalu lagu sebelumnya & antrean lanjut setelahnya.");
+            }
+
             int viewH = bottomY - topY;
             maxPageScroll = Math.max(0, lay.totalContentHeight(pageScroll) - viewH);
-            pageScroll = Math.clamp(pageScroll, 0, maxPageScroll);
+            int clampedScroll = Math.clamp(pageScroll, 0, maxPageScroll);
+            if (clampedScroll != pageScroll && !musicScrollClampPass) {
+                pageScroll = clampedScroll;
+                musicScrollClampPass = true;
+                try {
+                    init();
+                } finally {
+                    musicScrollClampPass = false;
+                }
+                return;
+            }
+            pageScroll = clampedScroll;
             return;
         }
 
@@ -4166,6 +4362,13 @@ public final class PyLiveDashboardScreen extends Screen {
             }
             return true; // Isolate sidebar scroll so right pane never scrolls together
         }
+        if (activePage == Page.MUSIC_SETTINGS && musicSettingsSubTab == 1 && musicGiftDropdownMode != 0
+            && mtGiftDdW > 0 && mouseX >= mtGiftDdX && mouseX <= mtGiftDdX + mtGiftDdW
+            && mouseY >= mtGiftDdY && mouseY <= mtGiftDdY + mtGiftDdMaxRows * mtGiftDdRowH) {
+            musicFastTrackDropdownScroll = Math.clamp(musicFastTrackDropdownScroll + dir, 0, Math.max(0, mtGiftDdItems.size() - mtGiftDdMaxRows));
+            init();
+            return true;
+        }
         if (maxPageScroll > 0) {
             int next = Math.clamp(pageScroll + dir * 22, 0, maxPageScroll);
             if (next != pageScroll) {
@@ -4177,6 +4380,10 @@ public final class PyLiveDashboardScreen extends Screen {
         if (activePage == Page.EVENT_BINDS) {
             if (giftDropdownOpen) {
                 giftDropdownScroll = Math.max(0, giftDropdownScroll + dir);
+                init();
+                return true;
+            } else if (pyroEventDropdownOpen) {
+                pyroEventDropdownScroll = Math.max(0, pyroEventDropdownScroll + dir);
                 init();
                 return true;
             } else if (editingRuleIndex < 0) {
@@ -4822,6 +5029,48 @@ public final class PyLiveDashboardScreen extends Screen {
                         PyLiveFont.drawScaled(g, font, idStr, ebGiftDdX + ebGiftDdW - idW - 8, ry + 10,
                             0xFF94A3B8, false, false, 1);
                     }
+                } else if (pyroEventDropdownOpen) {
+                    int accentRgb = ((cfg.uiTheme != null ? cfg.uiTheme : PyLiveConfig.UiTheme.LIQUID_LAVENDER).accentRgb) & 0xFFFFFF;
+                    int totalItems = PYRO_EVENT_KEYS.length;
+                    int totalRows = (totalItems + pyroGridCols - 1) / pyroGridCols;
+                    int visRows = Math.max(1, (pyroGridBot - pyroGridY + pyroGridGap) / (pyroGridCardH + pyroGridGap));
+                    int startRow = Math.clamp(pyroEventDropdownScroll, 0, Math.max(0, totalRows - visRows));
+                    for (int i = startRow * pyroGridCols; i < totalItems; i++) {
+                        String evKey = PYRO_EVENT_KEYS[i];
+                        int col = i % pyroGridCols;
+                        int row = (i / pyroGridCols) - startRow;
+                        int hx = pyroGridX + col * (pyroGridCardW + pyroGridGap);
+                        int hy = pyroGridY + row * (pyroGridCardH + pyroGridGap);
+                        if (hy + pyroGridCardH > pyroGridBot) break;
+                        boolean selected = evKey.equalsIgnoreCase(draftRulePyroEvent);
+                        boolean hovered = mouseX >= hx && mouseX <= hx + pyroGridCardW && mouseY >= hy && mouseY <= hy + pyroGridCardH;
+                        float hAnim = UiAnim.smooth("pyro_card:" + i, hovered ? 1f : 0f, 18f, dt);
+                        float liftY = hAnim * 2.0f;
+                        float grow = hAnim * 1.5f;
+                        float drawX = hx - grow;
+                        float drawY = hy - liftY - grow;
+                        float drawS = pyroGridCardW + grow * 2f;
+                        if (selected || hAnim > 0.1f) {
+                            int borderCol = selected ? (0xEE000000 | accentRgb) : GlassThemeRenderer.applyAlpha(0xCCFFFFFF, hAnim);
+                            GlassThemeRenderer.drawRoundedRect(g, Math.round(drawX) - 1, Math.round(drawY) - 1,
+                                Math.round(drawS) + 2, Math.round(drawS) + 2, 10, borderCol);
+                        }
+                        boolean queued = PyroEventIconManager.queueEventIcon(evKey, drawX, drawY, drawS, 9f, 1.0f);
+                        if (!queued) {
+                            GlassThemeRenderer.drawRoundedRect(g, Math.round(drawX), Math.round(drawY),
+                                Math.round(drawS), Math.round(drawS), 9, 0x30A896FF);
+                            PyLiveFont.drawIcon(g, font, PyLiveFont.ICO_BOLT, hx + pyroGridCardW / 2 - 4,
+                                Math.round(hy - liftY) + pyroGridCardW / 2 - 4, 0xFFFFFFFF);
+                        }
+                        String lbl = pyroEventLabel(evKey);
+                        String clipped = PyLiveFont.clipScaled(font, lbl, pyroGridCardW - 2, hovered || selected, 1);
+                        int tw = PyLiveFont.widthScaled(font, clipped, hovered || selected, 1);
+                        PyLiveFont.drawScaled(g, font, clipped,
+                            hx + Math.max(1, (pyroGridCardW - tw) / 2),
+                            Math.round(hy + pyroGridCardW + 4 - liftY * 0.35f),
+                            selected ? (0xFF000000 | accentRgb) : (hovered ? 0xFFFFFFFF : 0xFFEAEAF5),
+                            false, hovered || selected, 1);
+                    }
                 }
             }
             case OVERLAY_WEBSOCKET -> {
@@ -4958,6 +5207,31 @@ public final class PyLiveDashboardScreen extends Screen {
             case MUSIC_SETTINGS -> {
                 if (musicSettingsSubTab == 0 && radialCardW > 0) {
                     audioSliders.render(g, font, lastMouseX, lastMouseY);
+                } else if (musicSettingsSubTab == 1 && ((musicGiftDropdownMode == 1 && cfg.musicFastTrackEnabled) || (musicGiftDropdownMode == 2 && cfg.musicFastTrackDirectPlay))
+                    && mtGiftDdW > 0 && mtGiftDdItems != null && !mtGiftDdItems.isEmpty()) {
+                    int vis = Math.min(mtGiftDdMaxRows, Math.max(0, mtGiftDdItems.size() - musicFastTrackDropdownScroll));
+                    int minVisY = wy + 68;
+                    int maxVisY = wy + wh - 34;
+                    for (int i = 0; i < vis; i++) {
+                        GiftCatalog.GiftEntry ge = mtGiftDdItems.get(musicFastTrackDropdownScroll + i);
+                        int ry = mtGiftDdY + i * mtGiftDdRowH;
+                        if (ry < minVisY || ry + mtGiftDdRowH - 2 > maxVisY) continue;
+                        int iconX = mtGiftDdX + 6;
+                        int iconY = ry + 2;
+                        boolean queued = GiftIconManager.queueGiftIcon(ge.name(), iconX, iconY, 16, 1.0f);
+                        if (!queued) {
+                            PyLiveFont.drawIcon(g, font, PyLiveFont.ICO_GIFT, iconX + 3, iconY + 3, ge.colorArgb());
+                        }
+                        String idStr = "(id: " + ge.id() + ")";
+                        int idW = PyLiveFont.widthScaled(font, idStr, false, 1);
+                        int nameMaxW = Math.max(40, mtGiftDdW - 34 - idW - 8);
+                        PyLiveFont.drawScaled(g, font, PyLiveFont.clipScaled(font, ge.name(), nameMaxW, true, 2),
+                            iconX + 20, ry + 2, 0xFFFFFFFF, false, true, 2);
+                        PyLiveFont.drawScaled(g, font, ge.coins() + " Coin", iconX + 20, ry + 11,
+                            0xFFFB923C, false, false, 1);
+                        PyLiveFont.drawScaled(g, font, idStr, mtGiftDdX + mtGiftDdW - idW - 8, ry + 10,
+                            0xFF94A3B8, false, false, 1);
+                    }
                 }
             }
             case BLACKLISTS -> {
@@ -5147,17 +5421,23 @@ public final class PyLiveDashboardScreen extends Screen {
         }
     }
 
+    private static final String[] PYRO_EVENT_KEYS = {
+        "MLG", "ITEMS", "FROST", "FOLLOW_RAIN", "WHITE_FOX", "HEAL_ALLAY", "BETRAYAL", "RANDOM_CHEST", "BLADE_RAIN", "TOTEM",
+        "METEOR", "METEOR_5", "LASER", "SUPER_LASER", "SPAWN_CREEPER", "SPAWN_WARDEN", "SPAWN_BLAZE", "SPAWN_GHAST"
+    };
+
     private static String pyroEventLabel(String key) {
         if (key == null) return "MLG Water Bucket";
         return switch (key.trim().toUpperCase(java.util.Locale.ROOT)) {
             case "ITEMS" -> "Items Robbery";
             case "FROST" -> "Frost Freeze";
-            case "FOLLOW_RAIN" -> "Follow Rain (5s)";
+            case "FOLLOW_RAIN" -> "Items Rain (5s)";
             case "WHITE_FOX" -> "White Fox Guardian";
             case "HEAL_ALLAY" -> "Healing Allay";
             case "BETRAYAL" -> "Betrayal (30s)";
             case "RANDOM_CHEST" -> "Random Chest";
             case "BLADE_RAIN" -> "Blade Rain";
+            case "TOTEM" -> "Totem of Undying";
             case "METEOR" -> "Nuclear Meteor (1x)";
             case "METEOR_5" -> "Nuclear Barrage (5x)";
             case "LASER" -> "Orbital Laser";
@@ -5171,10 +5451,7 @@ public final class PyLiveDashboardScreen extends Screen {
     }
 
     private static String nextPyroEvent(String cur) {
-        String[] all = {
-            "MLG", "ITEMS", "FROST", "FOLLOW_RAIN", "WHITE_FOX", "HEAL_ALLAY", "BETRAYAL", "RANDOM_CHEST", "BLADE_RAIN",
-            "METEOR", "METEOR_5", "LASER", "SUPER_LASER", "SPAWN_CREEPER", "SPAWN_WARDEN", "SPAWN_BLAZE", "SPAWN_GHAST"
-        };
+        String[] all = PYRO_EVENT_KEYS;
         for (int i = 0; i < all.length; i++) {
             if (all[i].equalsIgnoreCase(cur)) return all[(i + 1) % all.length];
         }

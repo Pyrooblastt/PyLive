@@ -601,7 +601,7 @@ public final class TikTokLiveClient {
         }
         String comboGroupId = comboKey + ":" + adv[1];
 
-        StreamEvent streamEvent = StreamEvent.gift(
+        StreamEvent streamEvent = StreamEvent.giftWithAvatar(
             StreamPlatform.TIKTOK,
             username,
             nickname,
@@ -609,7 +609,8 @@ public final class TikTokLiveClient {
             giftName,
             delta,
             coinValue,
-            comboGroupId
+            comboGroupId,
+            avatarUrl
         );
         dispatchEvent(streamEvent, username, avatarUrl);
     }
@@ -624,7 +625,7 @@ public final class TikTokLiveClient {
         String nickname = extractNickname(u, username);
         String avatarUrl = extractUserAvatar(u);
 
-        StreamEvent streamEvent = StreamEvent.simple(StreamEvent.Type.JOIN, StreamPlatform.TIKTOK, username, nickname);
+        StreamEvent streamEvent = StreamEvent.simpleWithAvatar(StreamEvent.Type.JOIN, StreamPlatform.TIKTOK, username, nickname, avatarUrl);
         dispatchEvent(streamEvent, username, avatarUrl);
     }
 
@@ -655,7 +656,7 @@ public final class TikTokLiveClient {
         String nickname = extractNickname(u, username);
         String avatarUrl = extractUserAvatar(u);
 
-        StreamEvent streamEvent = StreamEvent.simple(StreamEvent.Type.SHARE, StreamPlatform.TIKTOK, username, nickname);
+        StreamEvent streamEvent = StreamEvent.simpleWithAvatar(StreamEvent.Type.SHARE, StreamPlatform.TIKTOK, username, nickname, avatarUrl);
         dispatchEvent(streamEvent, username, avatarUrl);
     }
 
@@ -669,7 +670,7 @@ public final class TikTokLiveClient {
         String nickname = extractNickname(u, username);
         String avatarUrl = extractUserAvatar(u);
 
-        StreamEvent streamEvent = StreamEvent.simple(StreamEvent.Type.FOLLOW, StreamPlatform.TIKTOK, username, nickname);
+        StreamEvent streamEvent = StreamEvent.simpleWithAvatar(StreamEvent.Type.FOLLOW, StreamPlatform.TIKTOK, username, nickname, avatarUrl);
         dispatchEvent(streamEvent, username, avatarUrl);
     }
 

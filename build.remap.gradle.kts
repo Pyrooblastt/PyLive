@@ -117,7 +117,7 @@ tasks.processResources {
         "java_version" to javaVersion
     )
     inputs.properties(props)
-    filesMatching("fabric.mod.json") {
+    filesMatching(listOf("fabric.mod.json", "pylive.mixins.json")) {
         expand(props)
     }
 }

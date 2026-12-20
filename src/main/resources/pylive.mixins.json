@@ -2,10 +2,11 @@
   "required": true,
   "minVersion": "0.8",
   "package": "com.pyroblast.pylive.mixin",
-  "compatibilityLevel": "JAVA_25",
+  "compatibilityLevel": "JAVA_${java_version}",
   "client": [
     "GameRendererMixin",
-    "ScreenMixin"
+    "ScreenMixin",
+    "LivingEntityMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -32,6 +32,9 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.util.Unit;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -110,6 +113,19 @@ public final class PyroEventManager {
     private static final int MAX_COMPANION_FOXES = 8;
     private static final int MAX_COMPANION_ALLAYS = 8;
     private static final int BETRAYAL_DURATION_TICKS = 30 * 20; // 30 seconds
+    private static final double WHITE_FOX_MAX_HP = 100.0; // 50 hearts
+    private static final double HEAL_ALLAY_MAX_HP = 40.0; // 20 hearts
+    private static final String TAG_GUARDIAN = "pylive_guardian";
+    private static final String TAG_FOX = "pylive_fox";
+    private static final String TAG_ALLAY = "pylive_allay";
+    private static final String TAG_OWNER_PREFIX = "pylive_owner:";
+    private static final String TAG_GIFTER_PREFIX = "pylive_gifter:";
+    private static final String TAG_WARDEN = "pylive_warden";
+    private static final String TAG_BETRAYED = "pylive_betrayed";
+    private static final double WHITE_FOX_ATTACK_DMG = 14.0;
+    private static volatile boolean wardenReflectSearched = false;
+    private static Method wardenIncreaseAngerMethod = null;
+    private static Method wardenSetAttackTargetMethod = null;
 
     private static final String[] RAINBOW_CODES = {
         "§e", "§6", "§a", "§b", "§d", "§c", "§f", "§9", "§5", "§2"
@@ -270,11 +286,11 @@ public final class PyroEventManager {
     private static boolean displayReflectInit = false;
 
     private static final String[] PYRO_RANDOM_KEYS = {
-        "MLG", "ITEMS", "FROST", "FOLLOW_RAIN", "WHITE_FOX", "HEAL_ALLAY", "BETRAYAL", "RANDOM_CHEST", "BLADE_RAIN"
+        "MLG", "ITEMS", "FROST", "FOLLOW_RAIN", "WHITE_FOX", "HEAL_ALLAY", "BETRAYAL", "RANDOM_CHEST", "BLADE_RAIN", "TOTEM"
     };
     private static final String[] PYRO_RANDOM_LABELS = {
-        "MLG Water Bucket", "Items Robbery", "Frost Freeze", "Follow Rain",
-        "White Fox Guardian", "Healing Allay", "Betrayal", "Random Chest", "Hujan Seribu Bilah"
+        "MLG Water Bucket", "Items Robbery", "Frost Freeze", "Items Rain",
+        "White Fox Guardian", "Healing Allay", "Betrayal", "Random Chest", "Hujan Seribu Bilah", "Totem of Undying"
     };
 
     private static final class PyroRandomState {
@@ -336,8 +352,22 @@ public final class PyroEventManager {
         tickCounter = 0;
     }
 
+    /** Number of incoming PyroEvents currently waiting in the pending queue. */
+    public static int getPendingCount() {
+        return PENDING.size();
+    }
+
     /** Called every client tick from CommandTriggerManager.tick(). Only executes in Singleplayer. */
     public static void tick() {
+        tick(false);
+    }
+
+    /**
+     * Client tick bridge into IntegratedServer.
+     * When holdPendingWhileDead is true, incoming events stay safely in PENDING (WAIT status)
+     * until the player respawns, while active server timers still update cleanly.
+     */
+    public static void tick(boolean holdPendingWhileDead) {
         Minecraft mc = Minecraft.getInstance();
         if (CommandTriggerManager.isMenuPaused(mc)) return;
         IntegratedServer server = mc.getSingleplayerServer();
@@ -350,17 +380,22 @@ public final class PyroEventManager {
         final UUID localPlayerUuid = mc.player.getUUID();
 
         List<PendingPyroEvent> batch = null;
-        PendingPyroEvent pe;
-        while ((pe = PENDING.poll()) != null) {
-            if (batch == null) batch = new ArrayList<>(4);
-            batch.add(pe);
+        if (!holdPendingWhileDead) {
+            PendingPyroEvent pe;
+            while ((pe = PENDING.poll()) != null) {
+                if (batch == null) batch = new ArrayList<>(4);
+                batch.add(pe);
+            }
         }
 
         final List<PendingPyroEvent> toRun = batch;
         server.execute(() -> {
             try {
                 ServerPlayer player = server.getPlayerList().getPlayer(localPlayerUuid);
-                if (player == null) return;
+                if (player == null) {
+                    if (toRun != null) PENDING.addAll(toRun);
+                    return;
+                }
 
                 if (toRun != null) {
                     for (PendingPyroEvent e : toRun) {
@@ -375,10 +410,9 @@ public final class PyroEventManager {
     }
 
     private static void executeEvent(IntegratedServer server, ServerPlayer player, PendingPyroEvent e) {
-        if (!player.isAlive()) {
-            if ("PYRO_RANDOM".equals(e.eventKey())) {
-                PYRO_RANDOM_STATES.add(new PyroRandomState(player.getUUID(), e.nickname()));
-            }
+        if (!player.isAlive() || player.isDeadOrDying()) {
+            // Race-condition safety: re-queue event so zero incoming gifts are ever lost while dead
+            PENDING.offer(e);
             return;
         }
         ServerLevel level = player.level();
@@ -392,6 +426,7 @@ public final class PyroEventManager {
             case "BETRAYAL" -> triggerBetrayal(server, level, player, e.nickname());
             case "RANDOM_CHEST" -> triggerRandomChest(level, player, e.nickname());
             case "BLADE_RAIN" -> triggerBladeRain(level, player, e.nickname());
+            case "TOTEM" -> triggerTotem(level, player, e.nickname());
             case "METEOR" -> triggerMeteor(level, player, e.nickname(), 1);
             case "METEOR_5" -> triggerMeteor(level, player, e.nickname(), 5);
             case "LASER" -> triggerLaser(level, player, e.nickname(), false);
@@ -585,10 +620,117 @@ public final class PyroEventManager {
         String c = RAINBOW_CODES[RNG.nextInt(RAINBOW_CODES.length)];
         sendTitle(p, c + "§l" + nick, "§7hujan item dimulai!", 10, 30, 20);
         playSound(level, p, "entity.player.levelup", 1.0f, 1.0f);
-        p.sendSystemMessage(Component.literal("§8[§eFollow§8]§r §f" + nick + " §7menurunkan hujan item selama §e5 detik§7!"));
+        p.sendSystemMessage(Component.literal("§8[§eItems Rain§8]§r §f" + nick + " §7menurunkan hujan item selama §e5 detik§7!"));
     }
 
     // ==================== 5. WHITE FOX GUARDIAN ====================
+
+    private static void tagGuardianEntity(Mob mob, UUID ownerUuid, String gifterName, boolean isFox) {
+        mob.addTag(TAG_GUARDIAN);
+        mob.addTag(isFox ? TAG_FOX : TAG_ALLAY);
+        mob.addTag(TAG_OWNER_PREFIX + ownerUuid);
+        if (gifterName != null && !gifterName.isBlank()) {
+            mob.addTag(TAG_GIFTER_PREFIX + gifterName);
+        }
+    }
+
+    private static void applyFoxAttributes(Fox fox, boolean fullHeal) {
+        AttributeInstance maxHp = fox.getAttribute(Attributes.MAX_HEALTH);
+        if (maxHp != null && maxHp.getBaseValue() < WHITE_FOX_MAX_HP) {
+            maxHp.setBaseValue(WHITE_FOX_MAX_HP);
+        }
+        AttributeInstance armor = fox.getAttribute(Attributes.ARMOR);
+        if (armor != null && armor.getBaseValue() < 8.0) {
+            armor.setBaseValue(8.0);
+        }
+        AttributeInstance kb = fox.getAttribute(Attributes.KNOCKBACK_RESISTANCE);
+        if (kb != null && kb.getBaseValue() < 0.5) {
+            kb.setBaseValue(0.5);
+        }
+        AttributeInstance atk = fox.getAttribute(Attributes.ATTACK_DAMAGE);
+        if (atk != null && atk.getBaseValue() < WHITE_FOX_ATTACK_DMG) {
+            atk.setBaseValue(WHITE_FOX_ATTACK_DMG);
+        }
+        fox.setCanPickUpLoot(false);
+        fox.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+        fox.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+        fox.setDropChance(EquipmentSlot.MAINHAND, 0.0f);
+        fox.setDropChance(EquipmentSlot.OFFHAND, 0.0f);
+        if (fullHeal) {
+            fox.setHealth((float) WHITE_FOX_MAX_HP);
+        }
+    }
+
+    private static void applyAllayAttributes(Allay allay, boolean fullHeal) {
+        AttributeInstance maxHp = allay.getAttribute(Attributes.MAX_HEALTH);
+        if (maxHp != null && maxHp.getBaseValue() < HEAL_ALLAY_MAX_HP) {
+            maxHp.setBaseValue(HEAL_ALLAY_MAX_HP);
+        }
+        allay.setDropChance(EquipmentSlot.MAINHAND, 0.0f);
+        allay.setDropChance(EquipmentSlot.OFFHAND, 0.0f);
+        if (fullHeal) {
+            allay.setHealth((float) HEAL_ALLAY_MAX_HP);
+        }
+    }
+
+    private static boolean isHazardBlock(ServerLevel level, BlockPos pos) {
+        if (level.getFluidState(pos).is(FluidTags.LAVA)) return true;
+        BlockState st = level.getBlockState(pos);
+        return st.is(Blocks.FIRE) || st.is(Blocks.SOUL_FIRE) || st.is(Blocks.CACTUS)
+            || st.is(Blocks.SWEET_BERRY_BUSH) || st.is(Blocks.MAGMA_BLOCK);
+    }
+
+    /**
+     * Smart anti-suffocation spawn finder: searches open space around the player matching the entity's hitbox
+     * with clear line-of-sight. If no open space is found around the player, falls back to the player's position.
+     */
+    private static Vec3 findSafeSpawnPos(ServerLevel level, ServerPlayer p, Entity ent, double desiredDist, double desiredDy, boolean flying) {
+        double minY = level.getMinY() + 1.0;
+        double maxY = level.getMaxY() - 2.0;
+        double[] radii = desiredDist <= 0.5
+            ? new double[]{desiredDist}
+            : new double[]{desiredDist, Math.max(1.2, desiredDist * 0.65), 1.1};
+        double[] yOffsets = flying ? new double[]{0.0, 1.0, -1.0, 2.0} : new double[]{0.0, 1.0, -1.0, 2.0};
+        double baseAng = RNG.nextDouble() * Math.PI * 2.0;
+        Vec3 eye = p.getEyePosition();
+
+        for (double r : radii) {
+            int steps = r <= 0.5 ? 1 : 12;
+            for (int i = 0; i < steps; i++) {
+                double ang = baseAng + (i * (Math.PI * 2.0 / steps));
+                double cx = p.getX() + Math.cos(ang) * r;
+                double cz = p.getZ() + Math.sin(ang) * r;
+                for (double yo : yOffsets) {
+                    double cy = Math.clamp(p.getY() + desiredDy + yo, minY, maxY);
+                    BlockPos bp = BlockPos.containing(cx, cy, cz);
+                    if (isHazardBlock(level, bp) || isHazardBlock(level, bp.above())) continue;
+                    if (!flying) {
+                        boolean hasFloor = false;
+                        for (int down = 1; down <= 2; down++) {
+                            BlockPos below = bp.below(down);
+                            if (!level.getBlockState(below).getCollisionShape(level, below).isEmpty() && !isHazardBlock(level, below)) {
+                                hasFloor = true;
+                                break;
+                            }
+                        }
+                        if (!hasFloor) continue;
+                    }
+                    ent.setPos(cx, cy, cz);
+                    if (!level.noCollision(ent)) continue;
+                    Vec3 targetCenter = new Vec3(cx, cy + Math.max(0.4, ent.getBbHeight() * 0.5), cz);
+                    BlockHitResult los = level.clip(new ClipContext(eye, targetCenter, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p));
+                    if (los.getType() == HitResult.Type.MISS) {
+                        return new Vec3(cx, cy, cz);
+                    }
+                }
+            }
+        }
+        // Fallback: no open space around player -> spawn directly at player's position
+        double fbY = Math.clamp(p.getY() + (flying ? 1.0 : 0.1), minY, maxY);
+        Vec3 fallback = new Vec3(p.getX(), fbY, p.getZ());
+        ent.setPos(fallback.x, fallback.y, fallback.z);
+        return fallback;
+    }
 
     private static GuardianMob triggerWhiteFox(ServerLevel level, ServerPlayer p, String nick, boolean silentBetraySpawn) {
         enforceCompanionCap(level, true, MAX_COMPANION_FOXES);
@@ -599,22 +741,16 @@ public final class PyroEventManager {
         );
         if (foxType == null) return null;
         Fox fox = new Fox(foxType, level);
-        double ang = RNG.nextDouble() * Math.PI * 2.0;
-        double sx = p.getX() + Math.cos(ang) * 2.2;
-        double sz = p.getZ() + Math.sin(ang) * 2.2;
-        fox.setPos(sx, p.getY() + 0.1, sz);
+        Vec3 spawnPos = findSafeSpawnPos(level, p, fox, 2.2, 0.1, false);
+        fox.setPos(spawnPos.x, spawnPos.y, spawnPos.z);
         setFoxSnowVariant(fox);
         fox.setPersistenceRequired();
         fox.setCustomName(Component.literal(silentBetraySpawn ? ("§c§l☠ " + nick + " §4[BETRAYED]") : ("§f§l❄ " + nick)));
         fox.setCustomNameVisible(true);
 
-        ItemStack sword = new ItemStack(Items.NETHERITE_SWORD);
-        fox.setItemSlot(EquipmentSlot.MAINHAND, sword);
-        fox.setDropChance(EquipmentSlot.MAINHAND, 0.0f);
-
-        AttributeInstance maxHp = fox.getAttribute(Attributes.MAX_HEALTH);
-        if (maxHp != null) maxHp.setBaseValue(30.0);
-        fox.setHealth(30.0f);
+        applyFoxAttributes(fox, true);
+        tagGuardianEntity(fox, p.getUUID(), nick, true);
+        if (silentBetraySpawn) fox.addTag(TAG_BETRAYED);
 
         level.addFreshEntity(fox);
 
@@ -625,8 +761,8 @@ public final class PyroEventManager {
         }
         GUARDIANS.add(gm);
 
-        level.sendParticles(ParticleTypes.SNOWFLAKE, true, false, sx, p.getY() + 0.6, sz, 20, 0.5, 0.5, 0.5, 0.05);
-        level.sendParticles(ParticleTypes.ENCHANT, true, false, sx, p.getY() + 0.8, sz, 18, 0.5, 0.5, 0.5, 0.2);
+        level.sendParticles(ParticleTypes.SNOWFLAKE, true, false, spawnPos.x, spawnPos.y + 0.5, spawnPos.z, 20, 0.5, 0.5, 0.5, 0.05);
+        level.sendParticles(ParticleTypes.ENCHANT, true, false, spawnPos.x, spawnPos.y + 0.7, spawnPos.z, 18, 0.5, 0.5, 0.5, 0.2);
 
         if (!silentBetraySpawn) {
             sendTitle(p, "§f§l🦊 " + nick, "§bWhite Fox Guardian hadir melindungimu!", 5, 60, 15);
@@ -669,17 +805,16 @@ public final class PyroEventManager {
         );
         if (allayType == null) return null;
         Allay allay = new Allay(allayType, level);
-        double ang = RNG.nextDouble() * Math.PI * 2.0;
-        double sx = p.getX() + Math.cos(ang) * 2.0;
-        double sy = p.getY() + 1.6;
-        double sz = p.getZ() + Math.sin(ang) * 2.0;
-        allay.setPos(sx, sy, sz);
+        Vec3 spawnPos = findSafeSpawnPos(level, p, allay, 2.0, 1.5, true);
+        allay.setPos(spawnPos.x, spawnPos.y, spawnPos.z);
         allay.setPersistenceRequired();
         allay.setCustomName(Component.literal(silentBetraySpawn ? ("§5§l☠ " + nick + " §c[BETRAYED]") : ("§b§l✦ " + nick)));
         allay.setCustomNameVisible(true);
 
         allay.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.GOLDEN_APPLE));
-        allay.setDropChance(EquipmentSlot.MAINHAND, 0.0f);
+        applyAllayAttributes(allay, true);
+        tagGuardianEntity(allay, p.getUUID(), nick, false);
+        if (silentBetraySpawn) allay.addTag(TAG_BETRAYED);
 
         level.addFreshEntity(allay);
 
@@ -691,7 +826,7 @@ public final class PyroEventManager {
         }
         GUARDIANS.add(gm);
 
-        level.sendParticles(ParticleTypes.HEART, true, false, sx, sy, sz, 10, 0.5, 0.5, 0.5, 0.05);
+        level.sendParticles(ParticleTypes.HEART, true, false, spawnPos.x, spawnPos.y, spawnPos.z, 10, 0.5, 0.5, 0.5, 0.05);
 
         if (!silentBetraySpawn) {
             sendTitle(p, "§b§l✦ " + nick, "§aAllay Healer siap menemanimu!", 5, 60, 15);
@@ -730,6 +865,7 @@ public final class PyroEventManager {
             g.betrayalTicksLeft = BETRAYAL_DURATION_TICKS;
             g.wasBetrayed = true;
             g.actionCooldown = 20;
+            ent.addTag(TAG_BETRAYED);
             String tag = g.isFox
                 ? ("§c§l☠ " + g.gifterName + " §4[BETRAYED]")
                 : ("§5§l☠ " + g.gifterName + " §c[BETRAYED]");
@@ -1304,6 +1440,12 @@ public final class PyroEventManager {
             }
         }
 
+        // 6a. Re-adopt persisted Guardian Foxes & Allays after world reload / relog / crash
+        if (alive && (tickCounter == 1 || tickCounter % 40 == 0)) {
+            scanAndRestoreGuardians(server, p);
+            tickPyroWardens(p);
+        }
+
         // 6. Guardian Mobs (White Fox + Healing Allay + Betrayal)
         if (!GUARDIANS.isEmpty()) {
             boolean anyBetrayalEnded = false;
@@ -1337,6 +1479,7 @@ public final class PyroEventManager {
                         if (g.wasBetrayed) {
                             g.wasBetrayed = false;
                             anyBetrayalEnded = true;
+                            raw.removeTag(TAG_BETRAYED);
                             raw.setCustomName(Component.literal(
                                 g.isFox ? ("§f§l❄ " + g.gifterName) : ("§b§l✦ " + g.gifterName)
                             ));
@@ -1664,7 +1807,82 @@ public final class PyroEventManager {
         }
     }
 
+    private static void scanAndRestoreGuardians(IntegratedServer server, ServerPlayer p) {
+        UUID pu = p.getUUID();
+        for (ServerLevel lvl : server.getAllLevels()) {
+            for (Entity ent : lvl.getAllEntities()) {
+                if (!ent.isAlive() || isTrackedGuardian(ent.getUUID())) continue;
+                boolean isFox = ent instanceof Fox;
+                boolean isAllay = ent instanceof Allay;
+                if (!isFox && !isAllay) continue;
+
+                //? if >=26.2 {
+                Set<String> tags = ent.entityTags();
+                //?} else {
+                /*Set<String> tags = ent.getTags();*/
+                //?}
+                boolean hasGuardianTag = tags.contains(TAG_GUARDIAN);
+                String gifter = null;
+                UUID owner = null;
+                if (hasGuardianTag) {
+                    for (String t : tags) {
+                        if (t.startsWith(TAG_OWNER_PREFIX)) {
+                            try { owner = UUID.fromString(t.substring(TAG_OWNER_PREFIX.length())); } catch (Throwable ignored) {}
+                        } else if (t.startsWith(TAG_GIFTER_PREFIX)) {
+                            gifter = t.substring(TAG_GIFTER_PREFIX.length());
+                        }
+                    }
+                    if (owner != null && !owner.equals(pu)) continue;
+                } else {
+                    // Legacy migration: detect existing PyroEvent Foxes & Allays created before persistent tags
+                    Component cn = ent.getCustomName();
+                    if (cn == null) continue;
+                    String rawName = cn.getString();
+                    if (isFox) {
+                        Fox fx = (Fox) ent;
+                        if (!fx.getMainHandItem().is(Items.NETHERITE_SWORD)) continue;
+                        if (!rawName.contains("❄ ") && !rawName.contains("☠ ")) continue;
+                    } else {
+                        Allay al = (Allay) ent;
+                        if (!al.getMainHandItem().is(Items.GOLDEN_APPLE)) continue;
+                        if (!rawName.contains("✦ ") && !rawName.contains("☠ ")) continue;
+                    }
+                    gifter = rawName.replaceAll("§.", "")
+                        .replace("[BETRAYED]", "")
+                        .replace("❄", "").replace("✦", "").replace("☠", "").trim();
+                    if (gifter.isBlank()) gifter = "Viewer";
+                }
+
+                if (gifter == null || gifter.isBlank()) {
+                    Component cn = ent.getCustomName();
+                    gifter = cn != null
+                        ? cn.getString().replaceAll("§.", "").replace("[BETRAYED]", "").replace("❄", "").replace("✦", "").replace("☠", "").trim()
+                        : "Viewer";
+                    if (gifter.isBlank()) gifter = "Viewer";
+                }
+
+                Mob mob = (Mob) ent;
+                mob.setPersistenceRequired();
+                tagGuardianEntity(mob, pu, gifter, isFox);
+                // Clear any stale [BETRAYED] tag & name from before reload/crash
+                mob.removeTag(TAG_BETRAYED);
+                mob.setCustomName(Component.literal(isFox ? ("§f§l❄ " + gifter) : ("§b§l✦ " + gifter)));
+                mob.setCustomNameVisible(true);
+                if (isFox) {
+                    applyFoxAttributes((Fox) mob, false);
+                } else {
+                    applyAllayAttributes((Allay) mob, false);
+                }
+                GuardianMob restored = new GuardianMob(mob.getUUID(), pu, gifter, isFox);
+                restored.actionCooldown = isFox ? 20 : 60;
+                GUARDIANS.add(restored);
+            }
+        }
+    }
+
     private static void protectCompanionHazards(Mob mob, ServerPlayer p) {
+        // Immune to fall damage (LivingEntityMixin also cancels IS_FALL / IS_FIRE / IN_WALL / CRAMMING)
+        mob.resetFallDistance();
         // Immune to fire & lava damage
         if (!mob.hasEffect(MobEffects.FIRE_RESISTANCE)) {
             mob.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, 200, 0, true, false, false));
@@ -1672,10 +1890,12 @@ public final class PyroEventManager {
         if (mob.isOnFire()) {
             mob.clearFire();
         }
-        // Prevent lava or suffocation (in-wall / gancet di dalam block) damage by rescuing immediately
+        // Prevent lava or suffocation (in-wall / gancet di dalam block) by rescuing to safe space
         if (mob.isInLava() || mob.isInWall()) {
             mob.clearFire();
-            mob.setPos(p.getX(), p.getY() + 0.6, p.getZ());
+            boolean flying = mob instanceof Allay;
+            Vec3 safe = findSafeSpawnPos(p.level(), p, mob, flying ? 1.8 : 1.5, flying ? 1.4 : 0.1, flying);
+            mob.setPos(safe.x, safe.y, safe.z);
             mob.setDeltaMovement(Vec3.ZERO);
             if (mob.getHealth() < mob.getMaxHealth()) {
                 mob.heal(2.0f);
@@ -1702,7 +1922,8 @@ public final class PyroEventManager {
         ServerLevel playerLevel = p.level();
         // Keep fox in the same dimension / nearby
         if (fox.level() != playerLevel) {
-            fox.teleportTo(playerLevel, p.getX() + 2.0, p.getY() + 0.2, p.getZ() + 2.0, Set.of(), fox.getYRot(), fox.getXRot(), false);
+            Vec3 sp = findSafeSpawnPos(playerLevel, p, fox, 2.0, 0.1, false);
+            fox.teleportTo(playerLevel, sp.x, sp.y, sp.z, Set.of(), fox.getYRot(), fox.getXRot(), false);
             return;
         }
         protectCompanionHazards(fox, p);
@@ -1712,8 +1933,8 @@ public final class PyroEventManager {
         if (betrayed) {
             // Relentlessly chase player wherever they go
             if (distSq > 20.0 * 20.0) {
-                double ang = RNG.nextDouble() * Math.PI * 2.0;
-                fox.setPos(p.getX() + Math.cos(ang) * 5.0, p.getY() + 0.2, p.getZ() + Math.sin(ang) * 5.0);
+                Vec3 sp = findSafeSpawnPos(playerLevel, p, fox, 4.5, 0.1, false);
+                fox.setPos(sp.x, sp.y, sp.z);
             }
             fox.setTarget(p);
             if (tickCounter % 5 == 0) {
@@ -1743,8 +1964,8 @@ public final class PyroEventManager {
         } else {
             fox.setTarget(null);
             if (distSq > 18.0 * 18.0) {
-                double ang = RNG.nextDouble() * Math.PI * 2.0;
-                fox.setPos(p.getX() + Math.cos(ang) * 2.5, p.getY() + 0.2, p.getZ() + Math.sin(ang) * 2.5);
+                Vec3 sp = findSafeSpawnPos(playerLevel, p, fox, 2.2, 0.1, false);
+                fox.setPos(sp.x, sp.y, sp.z);
             } else if (distSq > 4.0 * 4.0 && tickCounter % 8 == 0) {
                 fox.getNavigation().moveTo(p, 1.35);
             }
@@ -1789,6 +2010,13 @@ public final class PyroEventManager {
             EvokerFangs fangs = new EvokerFangs(level, fx, fy, fz, yRot, i * 2, caster);
             level.addFreshEntity(fangs);
         }
+        // Vanilla EvokerFangs deals hardcoded 6.0f magic damage regardless of ATTACK_DAMAGE attribute.
+        // Apply buffed event magic damage (14.0f = 7 hearts, armor-piercing) against hostile monsters,
+        // while keeping vanilla 6.0f against players during Betrayal so it stays fair & dodgeable.
+        if (!(target instanceof ServerPlayer) && target.isAlive()) {
+            target.hurtServer(level, level.damageSources().indirectMagic(caster, caster), 14.0f);
+            level.sendParticles(ParticleTypes.CRIT, true, false, target.getX(), target.getY() + 0.6, target.getZ(), 10, 0.35, 0.35, 0.35, 0.12);
+        }
         level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, true, false, target.getX(), target.getY() + 0.3, target.getZ(), 10, 0.4, 0.2, 0.4, 0.03);
         SoundEvent se = BuiltInRegistries.SOUND_EVENT.getValue(Identifier.fromNamespaceAndPath("minecraft", "entity.evoker.cast_spell"));
         if (se != null) {
@@ -1799,7 +2027,8 @@ public final class PyroEventManager {
     private static void tickHealAllay(Allay allay, GuardianMob g, ServerPlayer p, boolean betrayed) {
         ServerLevel playerLevel = p.level();
         if (allay.level() != playerLevel) {
-            allay.teleportTo(playerLevel, p.getX() + 1.5, p.getY() + 1.6, p.getZ() + 1.5, Set.of(), allay.getYRot(), allay.getXRot(), false);
+            Vec3 sp = findSafeSpawnPos(playerLevel, p, allay, 1.8, 1.5, true);
+            allay.teleportTo(playerLevel, sp.x, sp.y, sp.z, Set.of(), allay.getYRot(), allay.getXRot(), false);
             return;
         }
         protectCompanionHazards(allay, p);
@@ -1810,9 +2039,9 @@ public final class PyroEventManager {
         double targetZ = p.getZ();
 
         if (distSq > 18.0 * 18.0) {
-            double ang = RNG.nextDouble() * Math.PI * 2.0;
-            double radius = betrayed ? 3.5 : 2.2;
-            allay.setPos(p.getX() + Math.cos(ang) * radius, p.getY() + 1.6, p.getZ() + Math.sin(ang) * radius);
+            double radius = betrayed ? 3.5 : 2.0;
+            Vec3 sp = findSafeSpawnPos(playerLevel, p, allay, radius, 1.5, true);
+            allay.setPos(sp.x, sp.y, sp.z);
             distSq = allay.distanceToSqr(p);
         } else if (distSq > (betrayed ? 2.0 * 2.0 : 3.2 * 3.2)) {
             double speed = betrayed ? 1.6 : 1.35;
@@ -1841,11 +2070,28 @@ public final class PyroEventManager {
                 g.actionCooldown = 60; // every 3 seconds
             }
         } else {
-            if (g.actionCooldown <= 0 && distSq <= 6.5 * 6.5) {
-                // Heal 0.5 heart (1.0f HP) every 3 seconds when player is nearby
-                if (p.getHealth() < p.getMaxHealth()) {
+            if (g.actionCooldown <= 0) {
+                boolean healedAny = false;
+                // 1. Heal player (0.5 heart = 1.0f HP every 3s when nearby)
+                if (distSq <= 8.0 * 8.0 && p.getHealth() < p.getMaxHealth()) {
                     p.heal(1.0f);
                     playerLevel.sendParticles(ParticleTypes.HEART, true, false, p.getX(), p.getY() + 1.4, p.getZ(), 4, 0.4, 0.3, 0.4, 0.02);
+                    healedAny = true;
+                }
+                // 2. Also heal nearby friendly Guardian Foxes & other Healing Allays (2 hearts = 4.0f HP every 3s)
+                for (GuardianMob other : GUARDIANS) {
+                    if (!other.ownerPlayerUuid.equals(p.getUUID()) || other.betrayalTicksLeft > 0) continue;
+                    if (other.entityUuid.equals(g.entityUuid)) continue;
+                    Entity allyRaw = playerLevel.getEntity(other.entityUuid);
+                    if (allyRaw instanceof LivingEntity ally && ally.isAlive()
+                        && ally.getHealth() < ally.getMaxHealth()
+                        && (ally.distanceToSqr(allay) <= 14.0 * 14.0 || ally.distanceToSqr(p) <= 14.0 * 14.0)) {
+                        ally.heal(4.0f);
+                        playerLevel.sendParticles(ParticleTypes.HEART, true, false, ally.getX(), ally.getY() + 0.7, ally.getZ(), 4, 0.35, 0.3, 0.35, 0.02);
+                        healedAny = true;
+                    }
+                }
+                if (healedAny) {
                     playSound(playerLevel, p, "entity.allay.item_given", 0.7f, 1.3f);
                 }
                 g.actionCooldown = 60; // every 3 seconds
@@ -1931,17 +2177,95 @@ public final class PyroEventManager {
         playSound(level, p, "entity.lightning_bolt.thunder", 0.9f, 1.0f);
     }
 
+    private static void ensureWardenReflect(Class<?> wardenCls) {
+        if (wardenReflectSearched) return;
+        wardenReflectSearched = true;
+        for (Method m : wardenCls.getMethods()) {
+            if (m.getName().equals("increaseAngerAt") && m.getParameterCount() == 3
+                && m.getParameterTypes()[0] == Entity.class
+                && m.getParameterTypes()[1] == int.class
+                && m.getParameterTypes()[2] == boolean.class) {
+                wardenIncreaseAngerMethod = m;
+            } else if (m.getName().equals("setAttackTarget") && m.getParameterCount() == 1
+                && LivingEntity.class.isAssignableFrom(m.getParameterTypes()[0])) {
+                wardenSetAttackTargetMethod = m;
+            }
+        }
+    }
+
+    private static void aggravateWarden(Entity ent, ServerPlayer p, boolean playListenSound) {
+        if (ent == null || !ent.isAlive() || p == null || !p.isAlive()) return;
+        ensureWardenReflect(ent.getClass());
+        if (ent instanceof Mob mob) {
+            mob.setPersistenceRequired();
+            mob.setTarget(p);
+        }
+        if (ent instanceof LivingEntity living) {
+            try {
+                living.getBrain().setMemoryWithExpiry(MemoryModuleType.DIG_COOLDOWN, Unit.INSTANCE, 1200L);
+            } catch (Throwable ignored) {}
+        }
+        try {
+            if (wardenIncreaseAngerMethod != null) {
+                wardenIncreaseAngerMethod.invoke(ent, p, 150, playListenSound);
+            }
+            if (wardenSetAttackTargetMethod != null) {
+                wardenSetAttackTargetMethod.invoke(ent, p);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void tickPyroWardens(ServerPlayer p) {
+        ServerLevel lvl = p.level();
+        for (Entity ent : lvl.getAllEntities()) {
+            //? if >=26.2 {
+            boolean isPyroWarden = ent.isAlive() && ent.entityTags().contains(TAG_WARDEN);
+            //?} else {
+            /*boolean isPyroWarden = ent.isAlive() && ent.getTags().contains(TAG_WARDEN);*/
+            //?}
+            if (isPyroWarden) {
+                aggravateWarden(ent, p, false);
+            }
+        }
+    }
+
     private static void triggerNamedMob(ServerLevel level, ServerPlayer p, String nick, String entityId, double dist, double dy) {
         EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.fromNamespaceAndPath("minecraft", entityId));
         if (type == null) return;
         Entity ent = type.create(level, EntitySpawnReason.EVENT);
         if (ent == null) return;
-        double ang = RNG.nextDouble() * Math.PI * 2.0;
-        ent.setPos(p.getX() + Math.cos(ang) * dist, p.getY() + dy, p.getZ() + Math.sin(ang) * dist);
+        boolean flying = "ghast".equalsIgnoreCase(entityId) || "blaze".equalsIgnoreCase(entityId);
+        Vec3 sp = findSafeSpawnPos(level, p, ent, dist, dy, flying);
+        ent.setPos(sp.x, sp.y, sp.z);
         ent.setCustomName(Component.literal("§e§l" + nick));
         ent.setCustomNameVisible(true);
+        boolean isWarden = "warden".equalsIgnoreCase(entityId);
+        if (isWarden) {
+            ent.addTag(TAG_WARDEN);
+        }
         level.addFreshEntity(ent);
+        if (isWarden) {
+            aggravateWarden(ent, p, true);
+        } else if (ent instanceof Mob mob) {
+            mob.setTarget(p);
+        }
         playSound(level, p, "entity.experience_orb.pickup", 0.8f, 1.1f);
+    }
+
+    // ==================== 9B. TOTEM OF UNDYING (NO CUSTOM NAME) ====================
+
+    private static void triggerTotem(ServerLevel level, ServerPlayer p, String nick) {
+        // Pure vanilla Totem of Undying without custom name so it stays clean and never breaks stacking/matching
+        ItemStack totem = new ItemStack(Items.TOTEM_OF_UNDYING);
+        if (!p.getInventory().add(totem)) {
+            ItemEntity drop = new ItemEntity(level, p.getX(), p.getY() + 0.5, p.getZ(), totem);
+            drop.setNoPickUpDelay();
+            level.addFreshEntity(drop);
+        }
+        sendTitle(p, "§6§l✦ TOTEM OF UNDYING ✦", "§eHadiah penyelamat dari §f" + nick, 5, 55, 12);
+        playSound(level, p, "item.totem.use", 0.55f, 1.15f);
+        playSound(level, p, "entity.player.levelup", 0.75f, 1.3f);
+        level.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, true, false, p.getX(), p.getY() + 1.1, p.getZ(), 28, 0.7, 0.8, 0.7, 0.25);
     }
 
     // ==================== 10. PYRO RANDOM (3x GACHA) ====================

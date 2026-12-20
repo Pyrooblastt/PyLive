@@ -13,6 +13,7 @@
 package com.pyroblast.pylive.ui;
 
 import com.pyroblast.pylive.util.McUiCompat;
+import com.pyroblast.pylive.command.CommandTriggerManager;
 import com.pyroblast.pylive.config.PyLiveConfig;
 import com.pyroblast.pylive.music.LyricsManager;
 import com.pyroblast.pylive.music.YtDlpMusicManager;
@@ -49,6 +50,29 @@ import java.util.Map;
  */
 public final class PyLiveHudOverlay {
     private static final Identifier HUD_ID = Identifier.fromNamespaceAndPath("pylive", "hud_overlay");
+    private static final Map<String, String> USER_AVATAR_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String resolveAndCacheAvatar(StreamEvent ev) {
+        if (ev == null) return "";
+        String url = ev.mediaUrl() != null ? ev.mediaUrl().trim() : "";
+        String uKey = ev.username() != null ? ev.username().trim().toLowerCase(java.util.Locale.ROOT) : "";
+        String nKey = ev.nickname() != null ? ev.nickname().trim().toLowerCase(java.util.Locale.ROOT) : "";
+        if (!url.isEmpty()) {
+            if (USER_AVATAR_CACHE.size() > 1024) USER_AVATAR_CACHE.clear();
+            if (!uKey.isEmpty()) USER_AVATAR_CACHE.put("u:" + uKey, url);
+            if (!nKey.isEmpty()) USER_AVATAR_CACHE.put("n:" + nKey, url);
+            return url;
+        }
+        if (!uKey.isEmpty()) {
+            String cached = USER_AVATAR_CACHE.get("u:" + uKey);
+            if (cached != null && !cached.isEmpty()) return cached;
+        }
+        if (!nKey.isEmpty()) {
+            String cached = USER_AVATAR_CACHE.get("n:" + nKey);
+            if (cached != null && !cached.isEmpty()) return cached;
+        }
+        return "";
+    }
 
     private static final class FeedTile {
         final StreamEvent.Type type;
@@ -81,7 +105,7 @@ public final class PyLiveHudOverlay {
             this.body = body;
             this.bodyColor = bodyColor;
             this.stickerUrl = stickerUrl == null ? "" : stickerUrl;
-            this.avatarUrl = (ev != null && ev.mediaUrl() != null) ? ev.mediaUrl() : "";
+            this.avatarUrl = resolveAndCacheAvatar(ev);
             this.accentRgb = accentRgb;
             this.createdMs = System.currentTimeMillis();
             this.updatedMs = this.createdMs;
@@ -127,6 +151,10 @@ public final class PyLiveHudOverlay {
     private static final Deque<FeedTile> CHAT_TILES = new ArrayDeque<>();
     private static final List<FeedTile> CHAT_HISTORY = new ArrayList<>();
     private static int chatHudScrollOffset = 0;
+    private static float chatHudScrollSmoothY = 0f;
+    private static float chatHudScrollWave = 0f;
+    private static int chatHudScrollDir = 0;
+    private static long lastChatHudScreenFrameNanos = System.nanoTime();
     private static final Deque<FeedTile> JOIN_TILES = new ArrayDeque<>();
     private static final Deque<FeedTile> TAP_TILES = new ArrayDeque<>();
     private static final Deque<FeedTile> FOLLOW_TILES = new ArrayDeque<>();
@@ -482,6 +510,9 @@ public final class PyLiveHudOverlay {
         } else if (wasInExternalMenu) {
             wasInExternalMenu = false;
             GlassBackdropRenderer.markDirtyAfterMenu();
+            resetChatHudScroll();
+        } else if (chatHudScrollOffset != 0) {
+            resetChatHudScroll();
         }
 
         PyLiveConfig cfg = PyLiveConfig.get();
@@ -551,9 +582,66 @@ public final class PyLiveHudOverlay {
         if (cfg.notchEnabled) {
             PyLiveNotchHud.render(g, font, cfg, sw, sh, dt);
         }
+        renderRespawnWaitBadge(g, font);
     }
 
-    /** Renders the scrollable Live Chat HUD while ChatScreen (T) is open so the streamer can inspect recent chats & gifts. */
+    /**
+     * Displays a sleek amber Liquid-Glass WAIT pill whenever incoming gifts/events are held
+     * while the player is dead (DeathScreen) or during the brief post-respawn grace window.
+     */
+    //? if >=26.2 {
+    public static void renderRespawnWaitBadge(GuiGraphicsExtractor g, Font font) {
+    //?} else {
+    /*public static void renderRespawnWaitBadge(GuiGraphics g, Font font) {*/
+    //?}
+        if (!CommandTriggerManager.isWaitingForRespawn()) return;
+        int count = CommandTriggerManager.getPendingWaitCount();
+        if (count <= 0) return;
+
+        Minecraft mc = Minecraft.getInstance();
+        int sw = mc.getWindow().getGuiScaledWidth();
+        boolean deadNow = CommandTriggerManager.isPlayerDead(mc);
+        String msg = deadNow
+            ? PyLiveI18n.tr("WAIT • " + count + " Event menunggu respawn")
+            : PyLiveI18n.tr("WAIT • Menjalankan " + count + " Event saat spawn...");
+
+        int tw = PyLiveFont.widthScaled(font, msg, true, 2);
+        int pillW = tw + 26;
+        int pillH = 20;
+        int px = (sw - pillW) / 2;
+        int py = 46;
+        GlassThemeRenderer.drawInnerSurface(g, px, py, pillW, pillH, 10, 0xCC2A1C08, 0xFFF59E0B);
+        PyLiveFont.drawIconTinted(g, font, PyLiveFont.ICO_BOLT, px + 8, py + 6, 0xFFFBBF24);
+        PyLiveFont.drawScaled(g, font, msg, px + 20, py + 6, 0xFFFEF3C7, true, true, 2);
+    }
+
+    /** Resets on-screen Chat HUD scroll offset and animation state when returning to gameplay. */
+    public static void resetChatHudScroll() {
+        chatHudScrollOffset = 0;
+        chatHudScrollSmoothY = 0f;
+        chatHudScrollWave = 0f;
+        chatHudScrollDir = 0;
+    }
+
+    /**
+     * Computes the maximum scroll offset so scrolling to the very top keeps the chat box
+     * filled with the oldest messages instead of leaving 1 message and blank space below.
+     */
+    private static int computeMaxChatHudScroll(Font font, int rw, int rh, int scale, int gap) {
+        int total = CHAT_HISTORY.size();
+        if (total <= 1) return 0;
+        int usedH = 0;
+        int topFitCount = 0;
+        for (int i = 0; i < total; i++) {
+            int est = ChatHudWidget.estimateTileHeight(CHAT_HISTORY.get(i), font, rw, scale) + gap;
+            if (usedH + est > rh && topFitCount > 0) break;
+            usedH += est;
+            topFitCount++;
+        }
+        return Math.max(0, total - Math.max(1, topFitCount));
+    }
+
+    /** Renders the scrollable Live Chat HUD while ChatScreen / Inventory / Container screens are open. */
     //? if >=26.2 {
     public static void renderChatHudInChatScreen(GuiGraphicsExtractor g, Font font, int mouseX, int mouseY) {
     //?} else {
@@ -569,7 +657,18 @@ public final class PyLiveHudOverlay {
         int[] cr = cfg.getWidgetLayout("chat").toRect(sw, sh);
         int rx = cr[0], ry = cr[1], rw = cr[2], rh = Math.max(60, cr[3]);
         int scale = Math.clamp(cfg.feedOverlayScale, 1, 5);
-        int gap = 4;
+        int gap = Math.max(2, scPx(5, scale));
+
+        long nowNanos = System.nanoTime();
+        float dt = Math.min(0.05f, Math.max(0.001f, (nowNanos - lastChatHudScreenFrameNanos) / 1_000_000_000f));
+        lastChatHudScreenFrameNanos = nowNanos;
+        long now = System.currentTimeMillis();
+
+        // Smooth exponential decay for scroll glide & wave impulse
+        chatHudScrollSmoothY *= (float) Math.exp(-13.0 * dt);
+        if (Math.abs(chatHudScrollSmoothY) < 0.25f) chatHudScrollSmoothY = 0f;
+        chatHudScrollWave *= (float) Math.exp(-9.5 * dt);
+        if (chatHudScrollWave < 0.01f) chatHudScrollWave = 0f;
 
         boolean hovered = mouseX >= rx - 4 && mouseX <= rx + rw + 4 && mouseY >= ry - 4 && mouseY <= ry + rh + 4;
         if (hovered || chatHudScrollOffset > 0) {
@@ -577,7 +676,7 @@ public final class PyLiveHudOverlay {
         }
 
         int total = CHAT_HISTORY.size();
-        int maxScroll = Math.max(0, total - 1);
+        int maxScroll = computeMaxChatHudScroll(font, rw, rh, scale, gap);
         chatHudScrollOffset = Math.clamp(chatHudScrollOffset, 0, maxScroll);
         int endIdx = total - 1 - chatHudScrollOffset;
 
@@ -594,18 +693,43 @@ public final class PyLiveHudOverlay {
 
         int curY = ry;
         int maxBottomY = ry + rh;
+        int count = visible.size();
+        PyLiveConfig.OverlayAnimation feedAnim = cfg.feedAnimation != null ? cfg.feedAnimation : PyLiveConfig.OverlayAnimation.SPRING_POP;
+        int waveDirX = (feedAnim == PyLiveConfig.OverlayAnimation.SLIDE_RIGHT || feedAnim == PyLiveConfig.OverlayAnimation.BLUR_RIGHT) ? 1
+            : (feedAnim == PyLiveConfig.OverlayAnimation.SLIDE_LEFT || feedAnim == PyLiveConfig.OverlayAnimation.BLUR_LEFT) ? -1 : 1;
+
+        g.enableScissor(Math.max(0, rx - 8), Math.max(0, ry - 4), Math.min(sw, rx + rw + 8), Math.min(sh, ry + rh + 4));
         int idx = 0;
         for (FeedTile tile : visible) {
+            float ageSec = Math.max(0f, (now - tile.createdMs) / 1000f);
+            float inProgress = Math.min(1f, ageSec / 0.28f);
+            float alpha = animAlpha(feedAnim, inProgress, 1.0f);
+            int[] animOff = animOffsets(feedAnim, inProgress, 1.0f);
+
+            // Staggered smooth wave glide during scroll so cards flow smoothly instead of snapping
+            float stagger = chatHudScrollDir > 0
+                ? ((float) idx / Math.max(1, count))
+                : ((float) (count - 1 - idx) / Math.max(1, count));
+            int scrollYOff = Math.round(chatHudScrollSmoothY * (0.65f + 0.55f * stagger));
+            int waveXOff = chatHudScrollWave > 0.01f
+                ? Math.round(waveDirX * chatHudScrollWave * (float) Math.sin((stagger * 0.85f + 0.15f) * Math.PI) * 5.0f)
+                : 0;
+
+            int drawX = rx + animOff[0] + waveXOff;
+            int drawY = curY + animOff[1] + scrollYOff;
+            int availH = Math.max(40, (maxBottomY - curY) + 24);
+
             int drawnH = renderStyledChatCard(
                 g, font, cfg,
-                rx, curY, rw, maxBottomY - curY,
+                drawX, drawY, rw, availH,
                 tile.nickname, tile.roleTag, tile.body, tile.avatarUrl, tile.stickerUrl,
                 tile.accentRgb, tile.nickColor, tile.bodyColor, tile.roleBgArgb, tile.roleTextRgb,
-                scale, 1.0f, 1.0f, idx++
+                scale, Math.max(0.05f, alpha), inProgress, idx++
             );
             if (drawnH <= 0) break;
             curY += drawnH + gap;
         }
+        g.disableScissor();
 
         if (chatHudScrollOffset > 0) {
             String badge = "Recent +" + chatHudScrollOffset + " (scroll)";
@@ -617,7 +741,7 @@ public final class PyLiveHudOverlay {
         }
     }
 
-    /** Handles mouse scroll over the Live Chat HUD when ChatScreen (T) is open. */
+    /** Handles mouse scroll over the Live Chat HUD when ChatScreen / Inventory / Container screens are open. */
     public static boolean handleChatHudScroll(double mouseX, double mouseY, double verticalAmount) {
         if (verticalAmount == 0) return false;
         PyLiveConfig cfg = PyLiveConfig.get();
@@ -629,11 +753,24 @@ public final class PyLiveHudOverlay {
         int sh = mc.getWindow().getGuiScaledHeight();
         int[] cr = cfg.getWidgetLayout("chat").toRect(sw, sh);
         int rx = cr[0], ry = cr[1], rw = cr[2], rh = Math.max(60, cr[3]);
+        int scale = Math.clamp(cfg.feedOverlayScale, 1, 5);
+        int gap = Math.max(2, scPx(5, scale));
 
         if (mouseX >= rx - 8 && mouseX <= rx + rw + 8 && mouseY >= ry - 8 && mouseY <= ry + rh + 8) {
             int delta = verticalAmount > 0 ? 1 : -1; // scroll up = older recent messages
-            int maxScroll = Math.max(0, CHAT_HISTORY.size() - 1);
+            int maxScroll = computeMaxChatHudScroll(mc.font, rw, rh, scale, gap);
+            int oldOffset = chatHudScrollOffset;
             chatHudScrollOffset = Math.clamp(chatHudScrollOffset + delta, 0, maxScroll);
+            if (chatHudScrollOffset != oldOffset) {
+                int stepPx = Math.max(16, scPx(24, scale));
+                chatHudScrollSmoothY = Math.clamp(
+                    chatHudScrollSmoothY + (delta > 0 ? -stepPx : stepPx),
+                    -rh * 0.45f,
+                    rh * 0.45f
+                );
+                chatHudScrollWave = 1.0f;
+                chatHudScrollDir = delta;
+            }
             return true;
         }
         return false;
@@ -937,7 +1074,7 @@ public final class PyLiveHudOverlay {
                 if (i == 0 && ln.startsWith(displayNick)) {
                     MutableComponent comp = PyLiveFont.coloredScaled(displayNick, effNickCol & 0xFFFFFF, true, scale);
                     comp.append(PyLiveFont.coloredScaled(ln.substring(displayNick.length()), effBodyCol & 0xFFFFFF, false, scale));
-                    PyLiveFont.drawComponent(g, font, comp, tx, ty, GlassThemeRenderer.applyAlpha(0xFFFFFFFF, alpha), textShadow);
+                    PyLiveFont.drawComponentScaled(g, font, comp, tx, ty, GlassThemeRenderer.applyAlpha(0xFFFFFFFF, alpha), textShadow, scale);
                 } else {
                     PyLiveFont.drawScaled(g, font, ln, tx, ty + i * lineH,
                         GlassThemeRenderer.applyAlpha(effBodyCol, alpha), textShadow, false, scale);
@@ -1192,7 +1329,7 @@ public final class PyLiveHudOverlay {
                 String safeBody0 = PyLiveFont.clipScaled(font, lines.get(0), Math.max(10, availFirstLineText - usedPrefix), false, tileScale);
                 line0.append(PyLiveFont.coloredScaled(safeBody0, tile.bodyColor, false, tileScale));
             }
-            PyLiveFont.drawComponent(g, font, line0, textX, textY, GlassThemeRenderer.applyAlpha(0xFFFFFFFF, alpha), true);
+            PyLiveFont.drawComponentScaled(g, font, line0, textX, textY, GlassThemeRenderer.applyAlpha(0xFFFFFFFF, alpha), true, tileScale);
 
             int bodyLeftX = drawX + padX + (theme == PyLiveConfig.ChatTheme.MINIMAL_NEON ? 4 : 0);
             int availLineW = tileW - (bodyLeftX - drawX) - padX - stickerSpace;

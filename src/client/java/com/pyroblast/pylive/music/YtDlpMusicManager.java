@@ -72,6 +72,8 @@ public final class YtDlpMusicManager {
     private static final Deque<Track> PLAYBACK_HISTORY = new ConcurrentLinkedDeque<>();
     private static volatile boolean suppressHistoryPush = false;
     private static final Map<String, Long> USER_COOLDOWNS = new ConcurrentHashMap<>();
+    private static final Map<String, Integer> FAST_TRACK_CREDITS = new ConcurrentHashMap<>();
+    private static final Map<String, Integer> DIRECT_PLAY_CREDITS = new ConcurrentHashMap<>();
     private static final Set<String> VOTE_SKIPPERS = ConcurrentHashMap.newKeySet();
 
     private static final ExecutorService FETCH_EXECUTOR = Executors.newFixedThreadPool(2, r -> {
@@ -304,6 +306,105 @@ public final class YtDlpMusicManager {
             ev.isFollower(), ev.isSubscriber(), ev.isModerator());
     }
 
+    private static String normalizeFastTrackKey(String raw) {
+        if (raw == null) return "";
+        return raw.replace("@", "").trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean consumeCredit(Map<String, Integer> map, String username, String nickname) {
+        String k1 = normalizeFastTrackKey(username);
+        String k2 = normalizeFastTrackKey(nickname);
+        for (String k : new String[]{k1, k2}) {
+            if (k.isEmpty()) continue;
+            Integer cur = map.get(k);
+            if (cur != null && cur > 0) {
+                if (cur <= 1) map.remove(k);
+                else map.put(k, cur - 1);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean matchesGift(StreamEvent ev, String wantId, String wantName) {
+        String wId = wantId == null ? "" : wantId.trim();
+        String wName = wantName == null ? "" : wantName.trim();
+        String gotId = ev.giftId() == null ? "" : ev.giftId().trim();
+        String gotName = ev.giftName() == null ? "" : ev.giftName().trim();
+        boolean idMatch = !wId.isEmpty() && !gotId.isEmpty() && wId.equalsIgnoreCase(gotId);
+        boolean nameMatch = !wName.isEmpty() && !gotName.isEmpty() && wName.equalsIgnoreCase(gotName);
+        return idMatch || nameMatch;
+    }
+
+    /** Handles incoming Gift events for Music Fast-Track (Next Music) and Direct Play (each with its own gift). */
+    public static void handleGiftEvent(StreamEvent ev) {
+        if (ev == null || ev.type() != StreamEvent.Type.GIFT) return;
+        PyLiveConfig cfg = PyLiveConfig.get();
+        if (!cfg.musicEnabled) return;
+
+        boolean matchDirect = cfg.musicFastTrackDirectPlay && matchesGift(ev, cfg.musicDirectPlayGiftId, cfg.musicDirectPlayGiftName);
+        boolean matchFastTrack = cfg.musicFastTrackEnabled && matchesGift(ev, cfg.musicFastTrackGiftId, cfg.musicFastTrackGiftName);
+        if (!matchDirect && !matchFastTrack) return;
+
+        // Direct Play takes precedence if both happen to be configured to the same gift
+        boolean isDirect = matchDirect;
+        String nick = (ev.nickname() != null && !ev.nickname().isBlank()) ? ev.nickname().trim()
+            : ((ev.username() != null && !ev.username().isBlank()) ? ev.username().trim() : "Viewer");
+        String userKey = normalizeFastTrackKey(ev.username() != null && !ev.username().isBlank() ? ev.username() : nick);
+        String nickKey = normalizeFastTrackKey(nick);
+
+        // 1. If this viewer already has a song waiting in QUEUE, promote it immediately!
+        Track promoted = null;
+        for (Iterator<Track> it = QUEUE.iterator(); it.hasNext(); ) {
+            Track t = it.next();
+            String rk = normalizeFastTrackKey(t.requester());
+            if (!rk.isEmpty() && (rk.equals(userKey) || rk.equals(nickKey))) {
+                promoted = t;
+                it.remove();
+                break;
+            }
+        }
+        if (promoted != null) {
+            PyLiveSoundManager.play(PyLiveSoundManager.EVENT_MILESTONE);
+            insertFastTrackTrack(promoted, isDirect, nick);
+            return;
+        }
+
+        // 2. Otherwise grant credit for their next !pyreq
+        if (!userKey.isEmpty()) {
+            int add = Math.max(1, ev.count());
+            Map<String, Integer> targetMap = isDirect ? DIRECT_PLAY_CREDITS : FAST_TRACK_CREDITS;
+            targetMap.merge(userKey, add, (a, b) -> Math.min(20, a + b));
+            PyLiveSoundManager.play(PyLiveSoundManager.EVENT_MILESTONE);
+            notify((isDirect ? "⚡ Direct Play aktif untuk @" : "⚡ Fast-Track aktif untuk @") + nick + "! Ketik " + effectiveReqPrefix(cfg) + " <lagu>");
+        }
+    }
+
+    private static void insertFastTrackTrack(Track track, boolean directPlay, String requesterLabel) {
+        if (directPlay) {
+            Track interrupted = currentTrack;
+            if (interrupted != null) {
+                // Re-queue the unfinished previous track right behind this direct-play track
+                QUEUE.offerFirst(interrupted);
+                QUEUE.offerFirst(track);
+                suppressHistoryPush = true;
+                stopActiveStream();
+                notify("⚡ Direct Play: " + track.title() + " - " + requesterLabel + " (lagu sebelumnya lanjut setelah ini)");
+            } else {
+                QUEUE.offerFirst(track);
+                notify("⚡ Direct Play: " + track.title() + " - " + requesterLabel);
+            }
+        } else {
+            // Next Music: jump straight to slot #1 right after the current song finishes
+            QUEUE.offerFirst(track);
+            notify("⚡ Fast-Track (Next Music): " + track.title() + " - " + requesterLabel);
+        }
+        manualStopActive = false;
+        if (PLAYBACK_LOOP_RUNNING.compareAndSet(false, true)) {
+            PLAYBACK_EXECUTOR.submit(YtDlpMusicManager::playNextLoop);
+        }
+    }
+
     /**
      * Chat typed by the local player in Minecraft (the streamer). Returns true when the message was a
      * PyLive music command and should NOT be sent to the server chat.
@@ -367,8 +468,11 @@ public final class YtDlpMusicManager {
                 notify("Lagu diblokir oleh Song Blacklist: " + query);
                 return true;
             }
+            boolean directPlayCredit = cfg.musicFastTrackDirectPlay && consumeCredit(DIRECT_PLAY_CREDITS, username, nickname);
+            boolean fastTrackCredit = !directPlayCredit && cfg.musicFastTrackEnabled && consumeCredit(FAST_TRACK_CREDITS, username, nickname);
+            boolean fastTrack = directPlayCredit || fastTrackCredit;
             long now = System.currentTimeMillis();
-            if (!isHost) {
+            if (!isHost && !fastTrack) {
                 long last = USER_COOLDOWNS.getOrDefault(username, 0L);
                 long waitMs = cfg.reqCooldownSeconds * 1000L - (now - last);
                 if (waitMs > 0) {
@@ -376,15 +480,15 @@ public final class YtDlpMusicManager {
                     return true;
                 }
             }
-            if (QUEUE.size() >= cfg.maxQueueSize) {
+            if (!fastTrack && QUEUE.size() >= cfg.maxQueueSize) {
                 notify("Music queue is full (" + cfg.maxQueueSize + ")");
                 return true;
             }
             USER_COOLDOWNS.put(username, now);
-            PyLiveSoundManager.play(PyLiveSoundManager.MUSIC_REQUEST);
+            PyLiveSoundManager.play(fastTrack ? PyLiveSoundManager.EVENT_MILESTONE : PyLiveSoundManager.MUSIC_REQUEST);
             com.pyroblast.pylive.ui.PyLiveNotchHud.triggerChatRequestBubble(nickname, query);
-            notify("Searching: " + query);
-            fetchAndInsert(query, nickname, false, isHost);
+            notify((directPlayCredit ? "⚡ Direct Play Searching: " : (fastTrackCredit ? "⚡ Fast-Track Searching: " : "Searching: ")) + query);
+            fetchAndInsert(query, nickname, false, isHost, fastTrack, directPlayCredit);
             return true;
         }
 
@@ -527,6 +631,11 @@ public final class YtDlpMusicManager {
     }
 
     private static void fetchAndInsert(String query, String requester, boolean playImmediately, boolean ignoreDurationLimit) {
+        fetchAndInsert(query, requester, playImmediately, ignoreDurationLimit, false, false);
+    }
+
+    private static void fetchAndInsert(String query, String requester, boolean playImmediately, boolean ignoreDurationLimit,
+                                       boolean fastTrack, boolean fastTrackDirectPlay) {
         String safeTarget = sanitizeMusicTarget(query);
         if (safeTarget == null) {
             notify("Blocked non-YouTube URL request");
@@ -551,18 +660,23 @@ public final class YtDlpMusicManager {
                 }
 
                 Track track = new Track(r.title(), r.author(), requester, r.streamUrl(), r.durationSec(), r.pageUrl(), r.userAgent(), r.thumbnailUrl());
-                if (playImmediately) {
+                if (fastTrack) {
+                    insertFastTrackTrack(track, fastTrackDirectPlay, requester);
+                    queuedOk = true;
+                } else if (playImmediately) {
                     QUEUE.offerFirst(track);
                     if (currentTrack != null) stopActiveStream();
+                    queuedOk = true;
+                    notify("Queued: " + track.title() + " [" + formatDuration(track.durationSec()) + "] - " + requester);
                 } else {
                     if (QUEUE.size() >= PyLiveConfig.get().maxQueueSize) {
                         notify("Music queue is full");
                         return;
                     }
                     QUEUE.offerLast(track);
+                    queuedOk = true;
+                    notify("Queued: " + track.title() + " [" + formatDuration(track.durationSec()) + "] - " + requester);
                 }
-                queuedOk = true;
-                notify("Queued: " + track.title() + " [" + formatDuration(track.durationSec()) + "] - " + requester);
 
                 manualStopActive = false;
                 if (!"Autoplay".equals(requester)) {

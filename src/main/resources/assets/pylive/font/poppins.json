@@ -5,18 +5,14 @@
       "id": "pylive:emoji"
     },
     {
-      "type": "reference",
-      "id": "pylive:icons"
-    },
-    {
       "type": "ttf",
       "file": "pylive:poppins_medium.ttf",
       "shift": [
         0.0,
         1.0
       ],
-      "size": 10.2,
-      "oversample": 4.0,
+      "size": 8.4,
+      "oversample": 3.0,
       "skip": "\u00a7"
     },
     {

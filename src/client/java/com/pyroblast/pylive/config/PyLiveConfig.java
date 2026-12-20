@@ -870,6 +870,12 @@ public final class PyLiveConfig {
     public int reqCooldownSeconds = 15;
     public int maxSongDurationSeconds = 600;
     public int maxQueueSize = 25;
+    public boolean musicFastTrackEnabled = false;
+    public String musicFastTrackGiftId = "5655";
+    public String musicFastTrackGiftName = "Rose";
+    public boolean musicFastTrackDirectPlay = false;
+    public String musicDirectPlayGiftId = "7934";
+    public String musicDirectPlayGiftName = "Heart Me";
     public float musicVolume = 0.70f;
     // Radial Audio Controls (Bagian C & E & F)
     public int audioVolumePct = 70;     // 0..100 (default 70%)

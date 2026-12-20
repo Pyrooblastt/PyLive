@@ -89,10 +89,14 @@ public record StreamEvent(
     }
 
     public static StreamEvent simple(Type type, StreamPlatform platform, String username, String nickname) {
+        return simpleWithAvatar(type, platform, username, nickname, "");
+    }
+
+    public static StreamEvent simpleWithAvatar(Type type, StreamPlatform platform, String username, String nickname, String avatarUrl) {
         return new StreamEvent(
             type, platform, username, nickname, "",
             "", "", 1, 0, 0, "", false, false, false,
-            System.currentTimeMillis(), "", ""
+            System.currentTimeMillis(), "", avatarUrl == null ? "" : avatarUrl
         );
     }
 
@@ -108,10 +112,17 @@ public record StreamEvent(
         StreamPlatform platform, String username, String nickname,
         String giftId, String giftName, int repeatCount, int coinValue, String comboGroupId
     ) {
+        return giftWithAvatar(platform, username, nickname, giftId, giftName, repeatCount, coinValue, comboGroupId, "");
+    }
+
+    public static StreamEvent giftWithAvatar(
+        StreamPlatform platform, String username, String nickname,
+        String giftId, String giftName, int repeatCount, int coinValue, String comboGroupId, String avatarUrl
+    ) {
         return new StreamEvent(
             Type.GIFT, platform, username, nickname, "",
             giftId, giftName, repeatCount, coinValue, 0, comboGroupId,
-            false, false, false, System.currentTimeMillis(), "", ""
+            false, false, false, System.currentTimeMillis(), "", avatarUrl == null ? "" : avatarUrl
         );
     }
 

@@ -65,7 +65,7 @@ public final class PyLiveClient implements ClientModInitializer {
             v = FabricLoader.getInstance()
                 .getModContainer("pylive")
                 .map(c -> c.getMetadata().getVersion().getFriendlyString())
-                .orElse("1.0.0");
+                .orElse("1.0.1");
             cachedVersion = v;
         }
         return v;
@@ -124,9 +124,9 @@ public final class PyLiveClient implements ClientModInitializer {
         // !pyreq / !pyskip / !pause / !unpause typed by the streamer in Minecraft chat
         ClientSendMessageEvents.ALLOW_CHAT.register(message -> !YtDlpMusicManager.handleLocalChat(message));
 
-        // Scrollable Live Chat HUD inside ChatScreen (T). Dynamic Island interaction is handled cleanly via Tab keybind screen.
+        // Scrollable Live Chat HUD on Chat, Inventory, and other eligible screens (like Dynamic Island).
         ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
-            if (screen instanceof ChatScreen) {
+            if (PyLiveNotchHud.isEligibleScreen(screen)) {
                 ScreenMouseEvents.allowMouseScroll(screen).register((scr, mouseX, mouseY, horizontalAmount, verticalAmount) ->
                     !PyLiveHudOverlay.handleChatHudScroll(mouseX, mouseY, verticalAmount)
                 );
@@ -297,6 +297,7 @@ public final class PyLiveClient implements ClientModInitializer {
                 LiveSessionStats.recordEvent(ev);
                 PyLiveHudOverlay.pushEvent(ev);
                 YtDlpMusicManager.handleChatCommand(ev);
+                YtDlpMusicManager.handleGiftEvent(ev);
                 CommandTriggerManager.handleEvent(ev);
                 switch (ev.type()) {
                     case CHAT -> { if (cfg.showChatEvents) PyLiveSoundManager.play(PyLiveSoundManager.EVENT_CHAT); }

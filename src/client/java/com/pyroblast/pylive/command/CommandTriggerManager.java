@@ -19,6 +19,7 @@ import com.pyroblast.pylive.stream.GiftCatalog;
 import com.pyroblast.pylive.stream.StreamEvent;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.network.chat.Component;
 
 import java.util.IdentityHashMap;
@@ -44,6 +45,9 @@ public final class CommandTriggerManager {
     private static long totalLiveTaps = 0;
     private static long liveTapBaseline = -1L;
     private static volatile boolean panicPaused = false;
+    private static volatile boolean waitingRespawn = false;
+    private static volatile int respawnGraceTicks = 0;
+    private static final int RESPAWN_GRACE_DELAY_TICKS = 25;
 
     private record QueuedCommand(String command, String popupText) {}
 
@@ -75,12 +79,16 @@ public final class CommandTriggerManager {
         totalLiveTaps = 0;
         liveTapBaseline = -1L;
         COMMAND_QUEUE.clear();
+        waitingRespawn = false;
+        respawnGraceTicks = 0;
         PyroEventManager.clearOnWorldLeave();
     }
 
     public static void clearQueueOnWorldLeave() {
-        ONCE_PER_USER_TRIGGERED.clear();
+        // Keep ONCE_PER_USER_TRIGGERED intact across world switches/relogs during the same live session
         COMMAND_QUEUE.clear();
+        waitingRespawn = false;
+        respawnGraceTicks = 0;
         PyroEventManager.clearOnWorldLeave();
     }
 
@@ -106,7 +114,7 @@ public final class CommandTriggerManager {
                     int prev = userTotal - Math.max(1, event.count());
                     int times = (userTotal / rule.threshold) - (prev / rule.threshold);
                     if (times > 0) {
-                        int runs = rule.allowSpam ? Math.min(times, 10) : 1;
+                        int runs = (rule.allowSpam && !rule.oncePerUser) ? Math.min(times, 10) : 1;
                         for (int i = 0; i < runs; i++) {
                             enqueueRule(rule, event, userTotal, null);
                         }
@@ -165,8 +173,9 @@ public final class CommandTriggerManager {
                 long prevCoins = unitCoin * streakPrevTotal;
                 long newCoins = unitCoin * streakNewTotal;
                 int batchCrossings = 0;
+                boolean effectiveSpam = rule.allowSpam && !rule.oncePerUser;
                 if (isAnyRule) {
-                    if (rule.allowSpam) {
+                    if (effectiveSpam) {
                         if (unitCoin >= threshold) {
                             batchCrossings = giftDelta;
                         } else {
@@ -179,15 +188,15 @@ public final class CommandTriggerManager {
                     }
                 } else {
                     if (!matchesSpecificGiftRule(rule, event)) continue;
-                    batchCrossings = rule.allowSpam ? giftDelta : 1;
+                    batchCrossings = effectiveSpam ? giftDelta : 1;
                 }
                 // comboGroupId is unique per streak -> allowSpam=false triggers once per streak and resets on next streak
-                if (!rule.allowSpam && !TRIGGERED_GIFT_COMBOS.add(rule.id + ":" + event.comboGroupId())) {
+                if (!effectiveSpam && !TRIGGERED_GIFT_COMBOS.add(rule.id + ":" + event.comboGroupId())) {
                     continue;
                 }
                 String resolvedGiftName = GiftCatalog.resolveDisplayName(event.giftId(), event.giftName(),
                     (isAnyRule ? null : rule.giftName));
-                int runs = rule.allowSpam ? Math.min(Math.max(1, batchCrossings), 50) : 1;
+                int runs = effectiveSpam ? Math.min(Math.max(1, batchCrossings), 50) : 1;
                 for (int r = 0; r < runs; r++) {
                     enqueueRule(rule, event, USER_TAPS.getOrDefault(event.username(), 0), resolvedGiftName);
                 }
@@ -254,14 +263,34 @@ public final class CommandTriggerManager {
         };
     }
 
+    private static String normalizeIdentityKey(String raw) {
+        if (raw == null) return "";
+        String s = raw.replaceAll("§.", "").trim().toLowerCase(java.util.Locale.ROOT);
+        while (s.startsWith("@")) s = s.substring(1).trim();
+        return s;
+    }
+
     private static void enqueueRule(PyLiveConfig.CommandRule rule, StreamEvent ev, int userTaps, String giftNameOverride) {
         if (rule.oncePerUser) {
-            String u = ev.username() != null ? ev.username().trim().toLowerCase(java.util.Locale.ROOT) : "";
-            if (!u.isEmpty()) {
-                Set<String> seen = ONCE_PER_USER_TRIGGERED.computeIfAbsent(rule.id, k -> ConcurrentHashMap.newKeySet());
-                if (!seen.add(u)) {
+            String u = normalizeIdentityKey(ev.username());
+            String n = normalizeIdentityKey(ev.nickname());
+            String ruleKey = (rule.id != null && !rule.id.isBlank())
+                ? rule.id
+                : (rule.triggerType + ":" + (rule.title != null ? rule.title : ""));
+            Set<String> seen = ONCE_PER_USER_TRIGGERED.computeIfAbsent(ruleKey, k -> ConcurrentHashMap.newKeySet());
+            String uTag = u.isEmpty() ? "" : ("u:" + u);
+            String nTag = n.isEmpty() ? "" : ("n:" + n);
+            synchronized (seen) {
+                boolean matchedUser = !uTag.isEmpty() && seen.contains(uTag);
+                boolean matchedNick = !nTag.isEmpty() && seen.contains(nTag);
+                if (matchedUser || matchedNick) {
+                    // Also lock the alternate identifier so renaming/follow-unfollow cannot bypass
+                    if (!uTag.isEmpty()) seen.add(uTag);
+                    if (!nTag.isEmpty()) seen.add(nTag);
                     return;
                 }
+                if (!uTag.isEmpty()) seen.add(uTag);
+                if (!nTag.isEmpty()) seen.add(nTag);
             }
         }
         String popup = applyPlaceholders(rule.popupTitle, ev, userTaps, giftNameOverride, false);
@@ -321,6 +350,26 @@ public final class CommandTriggerManager {
         return mc.isPaused() || (screen != null && screen.isPauseScreen());
     }
 
+    /** True while the local player is dead or on the DeathScreen. */
+    public static boolean isPlayerDead(Minecraft mc) {
+        if (mc == null || mc.player == null) return true;
+        var screen = McUiCompat.getScreen(mc);
+        return !mc.player.isAlive()
+            || mc.player.isDeadOrDying()
+            || mc.player.getHealth() <= 0.0f
+            || (screen instanceof DeathScreen);
+    }
+
+    /** True while incoming gift events/commands are held in WAIT status until respawn completes. */
+    public static boolean isWaitingForRespawn() {
+        return waitingRespawn;
+    }
+
+    /** Total queued commands + PyroEvents currently waiting to execute. */
+    public static int getPendingWaitCount() {
+        return COMMAND_QUEUE.size() + PyroEventManager.getPendingCount();
+    }
+
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.player.connection == null) return;
@@ -328,6 +377,28 @@ public final class CommandTriggerManager {
         if (isMenuPaused(mc)) return;
 
         if (!panicPaused) {
+            if (isPlayerDead(mc)) {
+                waitingRespawn = true;
+                respawnGraceTicks = RESPAWN_GRACE_DELAY_TICKS;
+                // Keep all incoming gift commands & PyroEvents safely queued in WAIT status until respawn
+                PyroEventManager.tick(true);
+                return;
+            }
+            if (waitingRespawn) {
+                if (respawnGraceTicks > 0) {
+                    respawnGraceTicks--;
+                    PyroEventManager.tick(true);
+                    return;
+                }
+                waitingRespawn = false;
+                int queued = getPendingWaitCount();
+                if (queued > 0) {
+                    McUiCompat.sendSystemMessage(mc.player,
+                        Component.literal("§a[PyLive] Respawn! Mengeksekusi §e" + queued + " §aevent yang menunggu...")
+                    );
+                }
+            }
+
             int max = Math.max(1, PyLiveConfig.get().maxCommandsPerTick);
             for (int i = 0; i < max; i++) {
                 QueuedCommand qc = COMMAND_QUEUE.poll();
@@ -337,7 +408,7 @@ public final class CommandTriggerManager {
                     McUiCompat.sendSystemMessage(mc.player, Component.literal(qc.popupText()));
                 }
             }
-            PyroEventManager.tick();
+            PyroEventManager.tick(false);
         }
     }
 }

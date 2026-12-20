@@ -130,6 +130,12 @@ public final class PyLiveI18n {
         pair("Teks Notif ({nickname}, {gift_name}, {total_taps})", "Alert Text ({nickname}, {gift_name}, {total_taps})");
         pair("Command Link (otomatis dieksekusi, tanpa /)", "Command Link (auto-executed, without /)");
         pair("Target Milestone Tap-Tap", "Tap-Tap Milestone Target");
+        pair("Tulis nama gift...", "Type gift name...");
+        pair("Fast-Track Musik (Prioritas Gift)", "Fast-Track Music (Gift Priority)");
+        pair("Aktifkan Fast-Track untuk memilih gift", "Enable Fast-Track to select a gift");
+        pair("Aktifkan Direct Play untuk memilih gift", "Enable Direct Play to select a gift");
+        pair("Gift terpilih -> lagu request masuk langsung ke Next Music (urutan #1).", "Selected gift -> requested song jumps to Next Music (slot #1).");
+        pair("Gift terpilih -> langsung putar lagu, lalu lagu sebelumnya & antrean lanjut setelahnya.", "Selected gift -> plays song immediately, then resumes previous song & queue.");
 
         // Overlay General
         pair("Tampilkan Overlay", "Show Overlay");

@@ -360,8 +360,16 @@ public final class YouTubeLiveClient {
             String amount = r.has("purchaseAmountText")
                 ? r.getAsJsonObject("purchaseAmountText").get("simpleText").getAsString()
                 : "SuperChat";
-            StreamEventBus.publish(StreamEvent.gift(StreamPlatform.YOUTUBE, author, author,
-                "superchat", amount, 1, 100, author + ":superchat"));
+            String scAvatar = "";
+            if (r.has("authorPhoto") && r.getAsJsonObject("authorPhoto").has("thumbnails")) {
+                JsonArray thumbs = r.getAsJsonObject("authorPhoto").getAsJsonArray("thumbnails");
+                if (!thumbs.isEmpty()) {
+                    JsonObject last = thumbs.get(thumbs.size() - 1).getAsJsonObject();
+                    if (last.has("url")) scAvatar = last.get("url").getAsString();
+                }
+            }
+            StreamEventBus.publish(StreamEvent.giftWithAvatar(StreamPlatform.YOUTUBE, author, author,
+                "superchat", amount, 1, 100, author + ":superchat", scAvatar));
         }
     }
 

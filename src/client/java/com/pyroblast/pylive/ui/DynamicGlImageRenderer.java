@@ -21,6 +21,8 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
@@ -53,6 +55,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -305,6 +308,20 @@ public final class DynamicGlImageRenderer {
         return queueClasspathPng(resourcePath, (float) guiX, (float) guiY, (float) guiW, (float) guiH, (float) radius, alpha, nearest);
     }
 
+    public static boolean queuePackPng(String cacheKey, Supplier<byte[]> pngBytesSupplier, int guiX, int guiY, int guiW, int guiH, int radius, float alpha, boolean nearest) {
+        return queuePackPng(cacheKey, pngBytesSupplier, (float) guiX, (float) guiY, (float) guiW, (float) guiH, (float) radius, alpha, nearest);
+    }
+
+    public static boolean queuePackPng(String cacheKey, Supplier<byte[]> pngBytesSupplier, float guiX, float guiY, float guiW, float guiH, float radius, float alpha, boolean nearest) {
+        if (glFailed || cacheKey == null || cacheKey.isBlank() || pngBytesSupplier == null) return false;
+        ensurePackLoaded(cacheKey, pngBytesSupplier, nearest);
+        if (GL_TEXTURES.containsKey(cacheKey) || READY_PIXELS.containsKey(cacheKey)) {
+            QUEUE.add(new PendingDraw(cacheKey, 0, guiX, guiY, guiW, guiH, radius, alpha, false, 0, 0f));
+            return true;
+        }
+        return false;
+    }
+
     public static boolean queueClasspathPng(String resourcePath, float guiX, float guiY, float guiW, float guiH, float radius, float alpha, boolean nearest) {
         if (glFailed || resourcePath == null || resourcePath.isBlank()) return false;
         String key = "res:" + resourcePath;
@@ -361,6 +378,42 @@ public final class DynamicGlImageRenderer {
                         READY_PIXELS.put(key, new DecodedRgba(iw, ih, rgba, nearest));
                         return;
                     }
+                }
+                markFailed(key);
+            } catch (Exception e) {
+                markFailed(key);
+            } finally {
+                IN_FLIGHT.remove(key);
+            }
+        });
+    }
+
+    private static void ensurePackLoaded(String key, Supplier<byte[]> pngBytesSupplier, boolean nearest) {
+        if (GL_TEXTURES.containsKey(key) || READY_PIXELS.containsKey(key) || isFailedCoolingDown(key)) return;
+        if (!IN_FLIGHT.add(key)) return;
+        CompletableFuture.runAsync(() -> {
+            try {
+                byte[] raw = pngBytesSupplier.get();
+                if (raw == null || raw.length == 0) {
+                    markFailed(key);
+                    return;
+                }
+                BufferedImage img = ImageIO.read(new ByteArrayInputStream(raw));
+                if (img != null && img.getWidth() > 0 && img.getHeight() > 0) {
+                    int w = img.getWidth();
+                    int h = img.getHeight();
+                    int[] argb = new int[w * h];
+                    img.getRGB(0, 0, w, h, argb, 0, w);
+                    byte[] rgba = new byte[w * h * 4];
+                    for (int i = 0; i < argb.length; i++) {
+                        int p = argb[i];
+                        rgba[i * 4] = (byte) ((p >> 16) & 0xFF);
+                        rgba[i * 4 + 1] = (byte) ((p >> 8) & 0xFF);
+                        rgba[i * 4 + 2] = (byte) (p & 0xFF);
+                        rgba[i * 4 + 3] = (byte) ((p >> 24) & 0xFF);
+                    }
+                    READY_PIXELS.put(key, new DecodedRgba(w, h, rgba, nearest));
+                    return;
                 }
                 markFailed(key);
             } catch (Exception e) {
@@ -609,6 +662,16 @@ public final class DynamicGlImageRenderer {
 
     public static void flushQueuedImages() {
         if (QUEUE.isEmpty()) return;
+        boolean stateCaptured = false;
+        int savedDrawFbo = 0, savedReadFbo = 0, savedProg = 0, savedVao = 0, savedVbo = 0;
+        int savedActiveTex = GL13.GL_TEXTURE0, savedSampler = 0, savedTex0 = 0;
+        int savedBlendSrcRgb = GL11.GL_SRC_ALPHA, savedBlendDstRgb = GL11.GL_ONE_MINUS_SRC_ALPHA;
+        int savedBlendSrcA = GL11.GL_ONE, savedBlendDstA = GL11.GL_ONE_MINUS_SRC_ALPHA;
+        int savedEqRgb = GL14.GL_FUNC_ADD, savedEqA = GL14.GL_FUNC_ADD;
+        int[] savedViewport = new int[4];
+        int[] savedScissorBox = new int[4];
+        ByteBuffer savedColorMask = BufferUtils.createByteBuffer(4);
+        boolean savedBlend = false, savedDepth = false, savedDepthMask = true, savedScissor = false, savedCull = false;
         try {
             if (glFailed || !ensureGlInit()) return;
             Minecraft mc = Minecraft.getInstance();
@@ -617,13 +680,30 @@ public final class DynamicGlImageRenderer {
             float scale = (float) mc.getWindow().getGuiScale();
             if (fbW <= 0 || fbH <= 0) return;
 
-            int savedFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
-            int savedProg = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-            int savedVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
-            int savedActiveTex = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-            boolean savedBlend = GL11.glIsEnabled(GL11.GL_BLEND);
-            boolean savedDepth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
-            boolean savedScissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+            savedDrawFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            savedReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+            savedProg = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+            savedVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+            savedVbo = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
+            savedActiveTex = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+            savedBlend = GL11.glIsEnabled(GL11.GL_BLEND);
+            savedDepth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+            savedDepthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+            savedScissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+            savedCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+            savedBlendSrcRgb = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
+            savedBlendDstRgb = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
+            savedBlendSrcA = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
+            savedBlendDstA = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
+            savedEqRgb = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_RGB);
+            savedEqA = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_ALPHA);
+            GL11.glGetIntegerv(GL11.GL_VIEWPORT, savedViewport);
+            GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, savedScissorBox);
+            GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, savedColorMask);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
+            savedSampler = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
+            savedTex0 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+            stateCaptured = true;
 
             // Always bind the resolved mainRenderTarget FBO so cover art & creator avatar are never overwritten by blitToScreen()
             int mainFbo = GlassBackdropRenderer.ensureMainFboId();
@@ -631,17 +711,16 @@ public final class DynamicGlImageRenderer {
                 GlassBackdropRenderer.bindFboSynced(GL30.GL_FRAMEBUFFER, mainFbo);
             }
             GL11.glViewport(0, 0, fbW, fbH);
-            boolean savedCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
-            GL13.glActiveTexture(GL13.GL_TEXTURE0);
-            int savedSampler = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
-            int savedTex0 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+            GL11.glColorMask(true, true, true, true);
             // Minecraft may leave a sampler object / face culling active: both can make our quad invisible or black
             GL33.glBindSampler(0, 0);
             GL11.glDisable(GL11.GL_CULL_FACE);
             GL11.glDisable(GL11.GL_DEPTH_TEST);
+            GL11.glDepthMask(false);
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
             GL11.glEnable(GL11.GL_BLEND);
-            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL14.glBlendEquation(GL14.GL_FUNC_ADD);
+            GL14.glBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
 
             GL20.glUseProgram(program);
             GL30.glBindVertexArray(vao);
@@ -669,23 +748,32 @@ public final class DynamicGlImageRenderer {
                 }
                 GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6);
             }
-
-            GL13.glActiveTexture(GL13.GL_TEXTURE0);
-            GL33.glBindSampler(0, savedSampler);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, savedTex0);
-            if (savedCull) GL11.glEnable(GL11.GL_CULL_FACE);
-            GlassBackdropRenderer.bindFboSynced(GL30.GL_FRAMEBUFFER, savedFbo);
-            GL20.glUseProgram(savedProg);
-            GL30.glBindVertexArray(savedVao);
-            GL13.glActiveTexture(savedActiveTex);
-            if (!savedBlend) GL11.glDisable(GL11.GL_BLEND);
-            if (savedDepth) GL11.glEnable(GL11.GL_DEPTH_TEST);
-            if (savedScissor) GL11.glEnable(GL11.GL_SCISSOR_TEST);
         } catch (Throwable t) {
             glFailed = true;
             System.err.println("[PyLive] Image renderer DISABLED (cover art / avatars / stickers): " + t);
             t.printStackTrace();
         } finally {
+            if (stateCaptured) {
+                GL13.glActiveTexture(GL13.GL_TEXTURE0);
+                GL33.glBindSampler(0, savedSampler);
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, savedTex0);
+                GL13.glActiveTexture(savedActiveTex);
+                GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, savedVbo);
+                GL30.glBindVertexArray(savedVao);
+                GL20.glUseProgram(savedProg);
+                GL11.glViewport(savedViewport[0], savedViewport[1], savedViewport[2], savedViewport[3]);
+                GL11.glScissor(savedScissorBox[0], savedScissorBox[1], savedScissorBox[2], savedScissorBox[3]);
+                GL11.glColorMask(savedColorMask.get(0) != 0, savedColorMask.get(1) != 0, savedColorMask.get(2) != 0, savedColorMask.get(3) != 0);
+                GL20.glBlendEquationSeparate(savedEqRgb, savedEqA);
+                GL14.glBlendFuncSeparate(savedBlendSrcRgb, savedBlendDstRgb, savedBlendSrcA, savedBlendDstA);
+                if (savedBlend) GL11.glEnable(GL11.GL_BLEND); else GL11.glDisable(GL11.GL_BLEND);
+                if (savedDepth) GL11.glEnable(GL11.GL_DEPTH_TEST); else GL11.glDisable(GL11.GL_DEPTH_TEST);
+                GL11.glDepthMask(savedDepthMask);
+                if (savedScissor) GL11.glEnable(GL11.GL_SCISSOR_TEST); else GL11.glDisable(GL11.GL_SCISSOR_TEST);
+                if (savedCull) GL11.glEnable(GL11.GL_CULL_FACE); else GL11.glDisable(GL11.GL_CULL_FACE);
+                GlassBackdropRenderer.bindFboSynced(GL30.GL_DRAW_FRAMEBUFFER, savedDrawFbo);
+                GlassBackdropRenderer.bindFboSynced(GL30.GL_READ_FRAMEBUFFER, savedReadFbo);
+            }
             QUEUE.clear();
         }
     }
@@ -750,6 +838,8 @@ public final class DynamicGlImageRenderer {
             uRingColor = GL20.glGetUniformLocation(program, "uRingColor");
             uRotation = GL20.glGetUniformLocation(program, "uRotation");
 
+            int prevVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+            int prevVbo = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
             vao = GL30.glGenVertexArrays();
             vbo = GL30.glGenBuffers();
             GL30.glBindVertexArray(vao);
@@ -758,7 +848,8 @@ public final class DynamicGlImageRenderer {
             GL30.glBufferData(GL30.GL_ARRAY_BUFFER, quad, GL30.GL_STATIC_DRAW);
             GL20.glEnableVertexAttribArray(0);
             GL20.glVertexAttribPointer(0, 2, GL11.GL_FLOAT, false, 8, 0);
-            GL30.glBindVertexArray(0);
+            GL30.glBindVertexArray(prevVao);
+            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, prevVbo);
             return true;
         } catch (Throwable t) {
             glFailed = true;

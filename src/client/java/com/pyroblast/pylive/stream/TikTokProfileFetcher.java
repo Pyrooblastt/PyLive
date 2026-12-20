@@ -51,7 +51,7 @@ public final class TikTokProfileFetcher {
     public static final class CreatorProfile {
         public String handle = "@" + CREATOR_HANDLE;
         public String nickname = "Pyrooblastt";
-        public String bio = "Creator of PyLive Mod • Minecraft 26.2 Livestream Integration";
+        public String bio = "Creator of PyLive Mod • Minecraft " + com.pyroblast.pylive.PyLiveClient.getMinecraftVersion() + " Livestream Integration";
         public String followers = "-";
         public String following = "-";
         public String likes = "-";

@@ -20,7 +20,6 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 //?} else {
 /*import net.minecraft.client.gui.GuiGraphics;*/
 //?}
-import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.Screen;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -28,9 +27,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Renders PyLive's Live Chat HUD (in ChatScreen) and interactive Dynamic Island (on all free-mouse screens:
- * Chat, Inventory, Chest, Crafting, Pause, etc.).
- * Mouse clicks & scrolls are intercepted at highest priority via Fabric API ScreenMouseEvents in PyLiveClient.
+ * Renders PyLive's Live Chat HUD and Dynamic Island on top of all eligible in-game screens
+ * (Chat, Inventory, Chest, Crafting, Pause, etc.) so chat stays readable while managing inventory.
+ * Mouse scrolls on the Live Chat HUD are intercepted via Fabric API ScreenMouseEvents in PyLiveClient.
  */
 @Mixin(Screen.class)
 public abstract class ScreenMixin {
@@ -40,10 +39,11 @@ public abstract class ScreenMixin {
         Minecraft mc = Minecraft.getInstance();
         if (mc.font == null || mc.player == null) return;
         Screen self = (Screen) (Object) this;
-        if (self instanceof ChatScreen) {
+        if (PyLiveNotchHud.isEligibleScreen(self)) {
             PyLiveHudOverlay.renderChatHudInChatScreen(g, mc.font, mouseX, mouseY);
         }
         PyLiveNotchHud.renderOnScreen(g, self, mc.font, mouseX, mouseY);
+        PyLiveHudOverlay.renderRespawnWaitBadge(g, mc.font);
     }
     //?} else {
     /*@Inject(method = "render", at = @At("TAIL"))
@@ -51,10 +51,11 @@ public abstract class ScreenMixin {
         Minecraft mc = Minecraft.getInstance();
         if (mc.font == null || mc.player == null) return;
         Screen self = (Screen) (Object) this;
-        if (self instanceof ChatScreen) {
+        if (PyLiveNotchHud.isEligibleScreen(self)) {
             PyLiveHudOverlay.renderChatHudInChatScreen(g, mc.font, mouseX, mouseY);
         }
         PyLiveNotchHud.renderOnScreen(g, self, mc.font, mouseX, mouseY);
+        PyLiveHudOverlay.renderRespawnWaitBadge(g, mc.font);
     }*/
     //?}
 }

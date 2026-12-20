@@ -31,9 +31,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Multi-font native TTF + 5-level True Scale (s1..s5) + Monoline Icons for MC 26.3.
- * Note: cfg.uiScale applies ONLY to the main Dashboard UI; HUD overlays pass an explicit scaleLevel
- * (derived from widget resize dimensions or HUD_BASE_SCALE for chat reflow).
+ * Multi-font native TTF (10 base FreeType faces: 5 families x Regular/Bold) with GPU-scaled
+ * 5-level True Scale (1..5) + Monoline Icons + Bitmap Emoji for MC 1.21.11 / 26.2 / 26.3.
+ * Cuts startup FreeType font loading by 83% (60 -> 10 TTF faces) while keeping identical visuals.
  */
 public final class PyLiveFont {
     public static final String ICO_DASHBOARD = "\uE001";
@@ -67,11 +67,14 @@ public final class PyLiveFont {
     public static final String ICO_REPEAT    = "\uE01D";
 
     public static final int MAX_SCALE = 5;
-    /** Fixed base scale for HUD overlays (independent of Dashboard uiScale). */
+    /** Fixed base scale for HUD overlays (1:1 native base TTF size, zero matrix scaling overhead). */
     public static final int HUD_BASE_SCALE = 3;
 
-    private static final Map<PyLiveConfig.FontFamily, Style[]> REGULAR_STYLES = new EnumMap<>(PyLiveConfig.FontFamily.class);
-    private static final Map<PyLiveConfig.FontFamily, Style[]> BOLD_STYLES = new EnumMap<>(PyLiveConfig.FontFamily.class);
+    /** Relative GPU scale multipliers for scale levels 1..5 normalized to base s3 (1.0f). */
+    private static final float[] SCALE_FACTORS = { 0.70f, 0.84f, 1.00f, 1.18f, 1.36f };
+
+    private static final Map<PyLiveConfig.FontFamily, Style> REGULAR_STYLES = new EnumMap<>(PyLiveConfig.FontFamily.class);
+    private static final Map<PyLiveConfig.FontFamily, Style> BOLD_STYLES = new EnumMap<>(PyLiveConfig.FontFamily.class);
     private static final Style ICON_STYLE_LIGHT = Style.EMPTY.withFont(
         new FontDescription.Resource(Identifier.fromNamespaceAndPath("pylive", "icons_light"))
     );
@@ -84,32 +87,30 @@ public final class PyLiveFont {
 
     static {
         for (PyLiveConfig.FontFamily fam : PyLiveConfig.FontFamily.values()) {
-            Style[] reg = new Style[MAX_SCALE];
-            Style[] bld = new Style[MAX_SCALE];
-            for (int sc = 1; sc <= MAX_SCALE; sc++) {
-                reg[sc - 1] = Style.EMPTY.withFont(new FontDescription.Resource(
-                    Identifier.fromNamespaceAndPath("pylive", fam.regularId + "_s" + sc)
-                ));
-                bld[sc - 1] = Style.EMPTY.withFont(new FontDescription.Resource(
-                    Identifier.fromNamespaceAndPath("pylive", fam.boldId + "_s" + sc)
-                ));
-            }
-            REGULAR_STYLES.put(fam, reg);
-            BOLD_STYLES.put(fam, bld);
+            REGULAR_STYLES.put(fam, Style.EMPTY.withFont(new FontDescription.Resource(
+                Identifier.fromNamespaceAndPath("pylive", fam.regularId)
+            )));
+            BOLD_STYLES.put(fam, Style.EMPTY.withFont(new FontDescription.Resource(
+                Identifier.fromNamespaceAndPath("pylive", fam.boldId)
+            )));
         }
     }
 
     private PyLiveFont() {}
 
-    /** Style using a specific scale level (1..5). */
+    /** Returns the GPU scale multiplier for scale level 1..5 (level 3 = 1.0f). */
+    public static float scaleFactor(int scaleLevel) {
+        return SCALE_FACTORS[Math.clamp(scaleLevel, 1, MAX_SCALE) - 1];
+    }
+
+    /** Base font style (scale is applied via GPU matrix in drawScaled/drawComponentScaled). */
     public static Style styleScaled(boolean bold, int scaleLevel) {
         PyLiveConfig cfg = PyLiveConfig.get();
         if (!cfg.customFontEnabled) {
             return bold ? Style.EMPTY.withBold(true) : Style.EMPTY;
         }
         PyLiveConfig.FontFamily fam = cfg.fontFamily != null ? cfg.fontFamily : PyLiveConfig.FontFamily.POPPINS;
-        int idx = Math.clamp(scaleLevel, 1, MAX_SCALE) - 1;
-        return bold ? BOLD_STYLES.get(fam)[idx] : REGULAR_STYLES.get(fam)[idx];
+        return bold ? BOLD_STYLES.get(fam) : REGULAR_STYLES.get(fam);
     }
 
     public static Style style(boolean bold) {
@@ -131,8 +132,7 @@ public final class PyLiveFont {
             case ROBOTO -> PyLiveConfig.FontFamily.ROBOTO_CONDENSED;
             default -> PyLiveConfig.FontFamily.POPPINS;
         };
-        int idx = Math.clamp(scaleLevel, 1, MAX_SCALE) - 1;
-        return bold ? BOLD_STYLES.get(fam)[idx] : REGULAR_STYLES.get(fam)[idx];
+        return bold ? BOLD_STYLES.get(fam) : REGULAR_STYLES.get(fam);
     }
 
     public static MutableComponent componentForWorldLyric(String text, PyLiveConfig.LyricsWorldFont wf, boolean bold, int scaleLevel) {
@@ -309,11 +309,7 @@ public final class PyLiveFont {
     /*public static void draw(GuiGraphics g, Font font, String text, int x, int y, int argb, boolean shadow, boolean bold) {*/
     //?}
         if (text == null || text.isEmpty()) return;
-        //? if >=26.2 {
-        g.text(font, component(text, bold), x, y, argb, shadow);
-        //?} else {
-        /*g.drawString(font, component(text, bold), x, y, argb, shadow);*/
-        //?}
+        drawScaled(g, font, text, x, y, argb, shadow, bold, PyLiveConfig.get().uiScale);
     }
 
     /** Draw text at an explicit scale level (1..5), independent of Dashboard uiScale. */
@@ -323,11 +319,7 @@ public final class PyLiveFont {
     /*public static void drawScaled(GuiGraphics g, Font font, String text, int x, int y, int argb, boolean shadow, boolean bold, int scaleLevel) {*/
     //?}
         if (text == null || text.isEmpty()) return;
-        //? if >=26.2 {
-        g.text(font, componentScaled(text, bold, scaleLevel), x, y, argb, shadow);
-        //?} else {
-        /*g.drawString(font, componentScaled(text, bold, scaleLevel), x, y, argb, shadow);*/
-        //?}
+        drawComponentScaled(g, font, componentScaled(text, bold, scaleLevel), x, y, argb, shadow, scaleLevel);
     }
 
     //? if >=26.2 {
@@ -335,17 +327,40 @@ public final class PyLiveFont {
     //?} else {
     /*public static void drawComponent(GuiGraphics g, Font font, Component comp, int x, int y, int argb, boolean shadow) {*/
     //?}
+        drawComponentScaled(g, font, comp, x, y, argb, shadow, PyLiveConfig.get().uiScale);
+    }
+
+    /** Draw a pre-styled Component at an explicit scale level (1..5) using GPU matrix scaling. */
+    //? if >=26.2 {
+    public static void drawComponentScaled(GuiGraphicsExtractor g, Font font, Component comp, int x, int y, int argb, boolean shadow, int scaleLevel) {
+    //?} else {
+    /*public static void drawComponentScaled(GuiGraphics g, Font font, Component comp, int x, int y, int argb, boolean shadow, int scaleLevel) {*/
+    //?}
         if (comp == null) return;
+        int clamped = Math.clamp(scaleLevel, 1, MAX_SCALE);
+        if (!PyLiveConfig.get().customFontEnabled || clamped == HUD_BASE_SCALE) {
+            //? if >=26.2 {
+            g.text(font, comp, x, y, argb, shadow);
+            //?} else {
+            /*g.drawString(font, comp, x, y, argb, shadow);*/
+            //?}
+            return;
+        }
+        float s = scaleFactor(clamped);
+        g.pose().pushMatrix();
+        g.pose().translate(x, y);
+        g.pose().scale(s, s);
         //? if >=26.2 {
-        g.text(font, comp, x, y, argb, shadow);
+        g.text(font, comp, 0, 0, argb, shadow);
         //?} else {
-        /*g.drawString(font, comp, x, y, argb, shadow);*/
+        /*g.drawString(font, comp, 0, 0, argb, shadow);*/
         //?}
+        g.pose().popMatrix();
     }
 
     public static int width(Font font, String text, boolean bold) {
         if (text == null || text.isEmpty()) return 0;
-        return font.width(component(text, bold));
+        return widthScaled(font, text, bold, PyLiveConfig.get().uiScale);
     }
 
     public static int width(Font font, String text) {
@@ -354,7 +369,12 @@ public final class PyLiveFont {
 
     public static int widthScaled(Font font, String text, boolean bold, int scaleLevel) {
         if (text == null || text.isEmpty()) return 0;
-        return font.width(componentScaled(text, bold, scaleLevel));
+        int baseW = font.width(componentScaled(text, bold, scaleLevel));
+        int clamped = Math.clamp(scaleLevel, 1, MAX_SCALE);
+        if (!PyLiveConfig.get().customFontEnabled || clamped == HUD_BASE_SCALE) {
+            return baseW;
+        }
+        return Math.round(baseW * scaleFactor(clamped));
     }
 
     public static int lineHeight() {

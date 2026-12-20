@@ -29,6 +29,7 @@ import org.lwjgl.opengl.GL33;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -74,12 +75,14 @@ public final class GlassBackdropRenderer {
     private static int retries = 0;
 
     // Per-frame saved GL state
-    private static int savedFbo, savedProg, savedVao, savedActiveTex, savedTex0, savedTex1;
+    private static int savedFbo, savedReadFbo, savedProg, savedVao, savedVbo, savedActiveTex, savedTex0, savedTex1;
     private static int savedBlendSrcRgb, savedBlendDstRgb, savedBlendSrcA, savedBlendDstA;
-    private static boolean savedBlend, savedDepth, savedScissor, savedCull;
+    private static int savedBlendEqRgb, savedBlendEqA;
+    private static boolean savedBlend, savedDepth, savedDepthMask, savedScissor, savedCull;
     private static final int[] savedViewport = new int[4];
     private static final int[] savedScissorBox = new int[4];
     private static final int[] savedSamplers = new int[4];
+    private static final ByteBuffer savedColorMask = org.lwjgl.BufferUtils.createByteBuffer(4);
 
     // Reflection caches for Blaze3D / RenderPearl OpenGL backend
     private static boolean backendSearched = false;
@@ -389,9 +392,11 @@ public final class GlassBackdropRenderer {
             if (failed) return false;
 
             // Snapshot GL state once per frame
-            savedFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
+            savedFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            savedReadFbo = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
             savedProg = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
             savedVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+            savedVbo = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
             savedActiveTex = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             savedTex0 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
@@ -399,14 +404,19 @@ public final class GlassBackdropRenderer {
             savedTex1 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
             savedBlend = GL11.glIsEnabled(GL11.GL_BLEND);
             savedDepth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+            savedDepthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
             savedScissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
             savedCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
             savedBlendSrcRgb = GL11.glGetInteger(GL14Compat.GL_BLEND_SRC_RGB);
             savedBlendDstRgb = GL11.glGetInteger(GL14Compat.GL_BLEND_DST_RGB);
             savedBlendSrcA = GL11.glGetInteger(GL14Compat.GL_BLEND_SRC_ALPHA);
             savedBlendDstA = GL11.glGetInteger(GL14Compat.GL_BLEND_DST_ALPHA);
+            savedBlendEqRgb = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_RGB);
+            savedBlendEqA = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_ALPHA);
             GL11.glGetIntegerv(GL11.GL_VIEWPORT, savedViewport);
             GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, savedScissorBox);
+            savedColorMask.clear();
+            GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, savedColorMask);
             for (int u = 0; u < 4; u++) {
                 GL13.glActiveTexture(GL13.GL_TEXTURE0 + u);
                 savedSamplers[u] = GL11.glGetInteger(GL33.GL_SAMPLER_BINDING);
@@ -470,8 +480,11 @@ public final class GlassBackdropRenderer {
             // Prepare for glass panel batch drawing onto main world FBO
             bindFboSynced(GL30.GL_FRAMEBUFFER, activeMainFbo);
             GL11.glViewport(0, 0, w, h);
+            GL11.glColorMask(true, true, true, true);
+            GL11.glDepthMask(false);
             GL11.glEnable(GL11.GL_BLEND);
-            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            org.lwjgl.opengl.GL14.glBlendEquation(org.lwjgl.opengl.GL14.GL_FUNC_ADD);
+            org.lwjgl.opengl.GL14.glBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
             GL11.glEnable(GL11.GL_SCISSOR_TEST);
 
             GL20.glUseProgram(glassProgram);
@@ -541,7 +554,8 @@ public final class GlassBackdropRenderer {
     }
 
     public static void endFrame() {
-        bindFboSynced(GL30.GL_FRAMEBUFFER, savedFbo);
+        bindFboSynced(GL30.GL_DRAW_FRAMEBUFFER, savedFbo);
+        bindFboSynced(GL30.GL_READ_FRAMEBUFFER, savedReadFbo);
         GL13.glActiveTexture(GL13.GL_TEXTURE1);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, savedTex1);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
@@ -552,12 +566,16 @@ public final class GlassBackdropRenderer {
         GL13.glActiveTexture(savedActiveTex);
 
         GL20.glUseProgram(savedProg);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, savedVbo);
         GL30.glBindVertexArray(savedVao);
         GL11.glViewport(savedViewport[0], savedViewport[1], savedViewport[2], savedViewport[3]);
         GL11.glScissor(savedScissorBox[0], savedScissorBox[1], savedScissorBox[2], savedScissorBox[3]);
+        GL11.glColorMask(savedColorMask.get(0) != 0, savedColorMask.get(1) != 0, savedColorMask.get(2) != 0, savedColorMask.get(3) != 0);
+        GL20.glBlendEquationSeparate(savedBlendEqRgb, savedBlendEqA);
         org.lwjgl.opengl.GL14.glBlendFuncSeparate(savedBlendSrcRgb, savedBlendDstRgb, savedBlendSrcA, savedBlendDstA);
         if (savedBlend) GL11.glEnable(GL11.GL_BLEND); else GL11.glDisable(GL11.GL_BLEND);
         if (savedDepth) GL11.glEnable(GL11.GL_DEPTH_TEST); else GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glDepthMask(savedDepthMask);
         if (savedScissor) GL11.glEnable(GL11.GL_SCISSOR_TEST); else GL11.glDisable(GL11.GL_SCISSOR_TEST);
         if (savedCull) GL11.glEnable(GL11.GL_CULL_FACE); else GL11.glDisable(GL11.GL_CULL_FACE);
     }
@@ -605,6 +623,8 @@ public final class GlassBackdropRenderer {
             -1f,  1f, 0f, 1f,
              1f,  1f, 1f, 1f
         };
+        int prevVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+        int prevVbo = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
         vao = GL30.glGenVertexArrays();
         vbo = GL15.glGenBuffers();
         GL30.glBindVertexArray(vao);
@@ -617,7 +637,8 @@ public final class GlassBackdropRenderer {
         GL20.glVertexAttribPointer(0, 2, GL11.GL_FLOAT, false, 16, 0);
         GL20.glEnableVertexAttribArray(1);
         GL20.glVertexAttribPointer(1, 2, GL11.GL_FLOAT, false, 16, 8);
-        GL30.glBindVertexArray(0);
+        GL30.glBindVertexArray(prevVao);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, prevVbo);
     }
 
     private static void resizeTargets(int w, int h) {

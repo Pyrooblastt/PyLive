@@ -764,7 +764,7 @@ public final class PyLiveTabDrawerScreen extends Screen {
             GlassThemeRenderer.applyAlpha(0xFFE0DEFA, a), false, true);
 
         List<StreamEvent> gifts = LiveSessionStats.getRecentGifts();
-        int giftRowH = Math.max(13, PyLiveFont.lineHeight() + 3);
+        int giftRowH = 18;
         int visGifts = Math.max(1, (giftBoxH - 24) / giftRowH);
         giftScroll = Math.clamp(giftScroll, 0, Math.max(0, gifts.size() - visGifts));
         if (gifts.isEmpty()) {
@@ -774,11 +774,20 @@ public final class PyLiveTabDrawerScreen extends Screen {
             for (int i = 0; i < Math.min(visGifts, gifts.size() - giftScroll); i++) {
                 StreamEvent ge = gifts.get(giftScroll + i);
                 int ry = giftBoxY + 22 + i * giftRowH;
-                String line = ge.type() == StreamEvent.Type.DONATION
+                int iconX = giftBoxX + 8;
+                int iconY = ry + 1;
+                boolean queued = ge.type() != StreamEvent.Type.DONATION
+                    && ge.giftName() != null && !ge.giftName().isBlank()
+                    && GiftIconManager.queueGiftIcon(ge.giftName(), iconX, iconY, 14, a);
+                if (!queued) {
+                    PyLiveFont.drawIcon(g, font, PyLiveFont.ICO_GIFT, iconX + 2, iconY + 2,
+                        GlassThemeRenderer.applyAlpha(ge.type() == StreamEvent.Type.DONATION ? 0xFFFACC15 : 0xFFFB7185, a));
+                }
+                String label = ge.type() == StreamEvent.Type.DONATION
                     ? (ge.nickname() + " • " + ge.giftName())
-                    : (ge.nickname() + " ×" + ge.count() + " " + ge.giftName());
-                PyLiveFont.draw(g, font, PyLiveFont.clip(font, line, giftBoxW - 14), giftBoxX + 8, ry,
-                    GlassThemeRenderer.applyAlpha(0xFFFDE68A, a), false, false);
+                    : (ge.count() > 1 ? (ge.nickname() + " ×" + ge.count()) : ge.nickname());
+                PyLiveFont.draw(g, font, PyLiveFont.clip(font, label, Math.max(24, giftBoxW - 32)), giftBoxX + 26, ry + 4,
+                    GlassThemeRenderer.applyAlpha(0xFFFDE68A, a), false, true);
             }
         }
     }
